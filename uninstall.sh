@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  uninstall.sh
+#  Desconecta ia-cortex de Claude Code y OpenCode.
+#
+#  - Quita el bloque ia-cortex de ~/.claude/CLAUDE.md (el resto no se toca).
+#  - Quita las rutas del cortex de "instructions" en opencode.json.
+#  - Borra ~/.config/ia-cortex (solo guarda la ruta).
+#  - NUNCA borra la carpeta del cortex: tus notas y backups se quedan.
+#  - Antes de cambiar nada guarda copia y espera tu OK.
+# =============================================================================
+set -euo pipefail
+
+# --- idioma de los mensajes: --lang es|en, o el idioma del sistema ($LANG) -------
+IDIOMA=en
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
+case "${1:-}" in
+  --lang)   IDIOMA="${2:-en}"; shift; shift || true ;;
+  --lang=*) IDIOMA="${1#--lang=}"; shift ;;
+esac
+[[ $IDIOMA == es ]] || IDIOMA=en
+DRY_RUN=no
+for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
+t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+
+VERSION="2.0.0"
+CONF_DIR="$HOME/.config/ia-cortex"
+CONF_FILE="$CONF_DIR/config"
+FECHA="$(date +%Y-%m-%d_%H%M%S)"
+
+CLAUDE_MD="$HOME/.claude/CLAUDE.md"
+OPENCODE_JSON="$HOME/.config/opencode/opencode.json"
+OPENCODE_JSONC="$HOME/.config/opencode/opencode.jsonc"
+
+MARCA_INI="<!-- ia-cortex:inicio -->"
+MARCA_FIN="<!-- ia-cortex:fin -->"
+
+c_ok()   { printf '\e[32m%s\e[0m\n' "$*"; }
+c_info() { printf '\e[36m%s\e[0m\n' "$*"; }
+c_warn() { printf '\e[33m%s\e[0m\n' "$*"; }
+c_err()  { printf '\e[31m%s\e[0m\n' "$*" >&2; }
+
+preguntar_sn() {
+  local r
+  read -r -p "$1 $(t '[s/N]' '[y/N]') " r || true
+  [[ ${r:-N} =~ ^[sSyY]$ ]]
+}
+
+validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta roto
+  local f="$1" ni nf li lf
+  ni=$(grep -cxF "$MARCA_INI" "$f" || true)
+  nf=$(grep -cxF "$MARCA_FIN" "$f" || true)
+  (( ni == 0 && nf == 0 )) && return 0
+  if (( ni == 1 && nf == 1 )); then
+    li=$(grep -nxF "$MARCA_INI" "$f" | cut -d: -f1)
+    lf=$(grep -nxF "$MARCA_FIN" "$f" | cut -d: -f1)
+    (( li < lf )) && return 1
+  fi
+  c_err "$(t "Los marcadores ia-cortex de $f estan rotos (faltan, duplicados o desordenados):" "The ia-cortex markers in $f are broken (missing, duplicated or out of order):")"
+  grep -nF -e "$MARCA_INI" -e "$MARCA_FIN" "$f" >&2 || true
+  c_err "$(t "Arreglalo a mano y vuelve a ejecutar. No se ha cambiado nada." "Fix it by hand and run again. Nothing was changed.")"
+  exit 1
+}
+
+# --- ruta del cortex -----------------------------------------------------------
+CORTEX=""
+[[ -f $CONF_FILE ]] && CORTEX="$(sed -n 's/^CORTEX_DIR=//p' "$CONF_FILE")"
+if [[ -z $CORTEX ]]; then
+  read -r -p "$(t "No encuentro la ruta guardada. Ruta del cortex [/mnt/work/ia-cortex]: " "Saved path not found. Cortex path [/mnt/work/ia-cortex]: ")" CORTEX || true
+  CORTEX="${CORTEX:-/mnt/work/ia-cortex}"
+fi
+CORTEX="${CORTEX%/}"
+
+# Donde guardar las copias: en el cortex si existe; si no, en ~/.local/share
+if [[ -d $CORTEX ]]; then
+  BK_BASE="$CORTEX/backup-configs"
+else
+  BK_BASE="$HOME/.local/share/ia-cortex-backups"
+fi
+
+# --- copias de seguridad (comunes a instalar/desinstalar) ----------------------
+# BK = carpeta de backups. Cada ejecucion usa una carpeta de fecha unica (FECHA_BK).
+# Si un fichero esta igual que su ultima copia, esa copia se MUEVE a la fecha
+# nueva (no hay dos copias seguidas iguales); si ha cambiado, se copia.
+# Si BK supera BACKUP_MAX_MB, se borran las copias mas antiguas, pero nunca la
+# ultima copia de cada fichero.
+preparar_backups() {   # preparar_backups <carpeta>
+  BK="$1"; FECHA_BK="$FECHA"; local n=2
+  while compgen -G "$BK/*/$FECHA_BK" >/dev/null; do FECHA_BK="${FECHA}_$n"; n=$((n+1)); done
+}
+fechas_de() {   # fechas_de <ia>  -> carpetas de fecha, de la mas nueva a la mas antigua
+  [[ -d $BK/$1 ]] && find "$BK/$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r
+}
+ultima_copia() {   # ultima_copia <ia> <nombre> -> ruta de la copia mas reciente
+  local f
+  while IFS= read -r f; do
+    [[ -e $BK/$1/$f/$2 ]] && { echo "$BK/$1/$f/$2"; return 0; }
+  done < <(fechas_de "$1")
+  return 0
+}
+iguales() {
+  if [[ -f $1 && -f $2 ]]; then cmp -s "$1" "$2"
+  elif [[ -d $1 && -d $2 ]]; then diff -rq "$1" "$2" >/dev/null 2>&1
+  else return 1; fi
+}
+backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en $BK/<ia>/$FECHA_BK/
+  local ia="$1" src="$2" sub="${3:-}" nombre destdir prev
+  [[ -e $src ]] || return 0
+  nombre="$(basename "$src")"; [[ -n $sub ]] && nombre="$sub/$nombre"
+  destdir="$BK/$ia/$FECHA_BK"; [[ -n $sub ]] && destdir="$destdir/$sub"
+  prev="$(ultima_copia "$ia" "$nombre")"
+  mkdir -p "$destdir"
+  if [[ -n $prev ]] && iguales "$src" "$prev"; then
+    if [[ $prev != "$BK/$ia/$FECHA_BK/$nombre" ]]; then
+      mv "$prev" "$destdir/"
+      find "$BK/$ia" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    fi
+    echo "$(t "    $nombre (sin cambios: la copia anterior pasa a esta fecha)" "    $nombre (unchanged: the previous copy moves to this date)")"
+  else
+    cp -a "$src" "$destdir/"
+    echo "    $nombre"
+  fi
+}
+podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
+  local max_kb=$(( ${BACKUP_MAX_MB:-50} * 1024 )) fecha ia item f2 hay_nueva borradas=0
+  [[ -d $BK ]] || return 0
+  (( $(du -sk "$BK" | cut -f1) <= max_kb )) && return 0
+  while IFS=$'\t' read -r fecha ia item; do
+    (( $(du -sk "$BK" | cut -f1) <= max_kb )) && break
+    [[ -n $fecha && -n $ia && -n $item && -e $BK/$ia/$fecha/$item ]] || continue
+    hay_nueva=no
+    while IFS= read -r f2; do
+      [[ $f2 > $fecha && -e $BK/$ia/$f2/$item ]] && { hay_nueva=si; break; }
+    done < <(fechas_de "$ia")
+    [[ $hay_nueva == si ]] || continue          # es la ultima copia: no se borra
+    rm -rf -- "${BK:?}/$ia/$fecha/$item"; borradas=$((borradas+1))
+    find "$BK/$ia" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  done < <(for d in "$BK"/*/; do
+             ia="$(basename "$d")"
+             while IFS= read -r fecha; do
+               for e in "$BK/$ia/$fecha"/* "$BK/$ia/$fecha"/.[!.]*; do
+                 [[ -e $e ]] && printf '%s\t%s\t%s\n' "$fecha" "$ia" "$(basename "$e")"
+               done
+             done < <(fechas_de "$ia")
+           done | sort)
+  (( borradas )) && c_info "$(t "Backups: borradas $borradas copia(s) antigua(s) (limite ${BACKUP_MAX_MB:-50} MB)" "Backups: deleted $borradas old copy(ies) (limit ${BACKUP_MAX_MB:-50} MB)")"
+  (( $(du -sk "$BK" | cut -f1) > max_kb )) && \
+    c_warn "$(t "Backups: siguen ocupando mas de ${BACKUP_MAX_MB:-50} MB (solo quedan ultimas copias). Sube BACKUP_MAX_MB en $CONF_FILE" "Backups: still over ${BACKUP_MAX_MB:-50} MB (only latest copies left). Raise BACKUP_MAX_MB in $CONF_FILE")"
+  return 0
+}
+
+BACKUP_MAX_MB="$( { sed -n 's/^BACKUP_MAX_MB=//p' "$CONF_FILE" 2>/dev/null || true; } | tail -1)"
+[[ $BACKUP_MAX_MB =~ ^[0-9]+$ ]] || BACKUP_MAX_MB=50
+mkdir -p "$BK_BASE"
+preparar_backups "$BK_BASE"
+
+# --- que hay que quitar --------------------------------------------------------
+QUITA_CLAUDE=no
+if [[ -f $CLAUDE_MD ]]; then
+  validar_marcadores "$CLAUDE_MD" || QUITA_CLAUDE=si
+fi
+
+# OpenCode: rutas del cortex actual y posibles restos de rutas antiguas
+OC_MODO=nada          # nada | jq (se edita) | manual (hay que editar a mano)
+OC_ACTUALES=(); OC_HUERFANAS=(); OC_MANUAL=""
+es_ruta_cortex() { [[ $1 =~ /(INSTRUCTIONS|INDEX|MY-RULES|INSTRUCCIONES|INDICE|MIS-NORMAS)\.md$ ]]; }
+if [[ -f $OPENCODE_JSON ]]; then
+  if command -v jq >/dev/null && jq empty "$OPENCODE_JSON" 2>/dev/null \
+     && [[ "$(jq -r '.instructions | type' "$OPENCODE_JSON")" == array ]]; then
+    while IFS= read -r e; do
+      x="${e/#\~/$HOME}"
+      if   [[ $x == "$CORTEX/"* ]]; then OC_ACTUALES+=("$e")
+      elif es_ruta_cortex "$x";     then OC_HUERFANAS+=("$e"); fi
+    done < <(jq -r '.instructions[] | strings' "$OPENCODE_JSON")
+    (( ${#OC_ACTUALES[@]} + ${#OC_HUERFANAS[@]} )) && OC_MODO=jq
+  else
+    # sin jq, JSON invalido o "instructions" que no es una lista: no se edita
+    OC_MANUAL="$(grep -nE '/(INSTRUCCIONES|INDICE|MIS-NORMAS)\.md' "$OPENCODE_JSON" || true)"
+    [[ -n $OC_MANUAL ]] && OC_MODO=manual
+  fi
+fi
+JSONC_MANUAL=""
+[[ -f $OPENCODE_JSONC ]] && JSONC_MANUAL="$(grep -nE '/(INSTRUCCIONES|INDICE|MIS-NORMAS)\.md' "$OPENCODE_JSONC" || true)"
+
+# --- plan ----------------------------------------------------------------------
+echo
+c_info "$(t "PLAN DE DESINSTALACION" "UNINSTALL PLAN")"
+echo "$(t "  Cortex: $CORTEX  -> NO se borra" "  Cortex: $CORTEX  -> NOT deleted")"
+echo "$(t "  Copias previas en: $BK_BASE/<ia>/$FECHA_BK/" "  Backups in: $BK_BASE/<ia>/$FECHA_BK/")"
+echo
+[[ $QUITA_CLAUDE == si ]] && echo "$(t "  - Quitar bloque ia-cortex de $CLAUDE_MD" "  - Remove the ia-cortex block from $CLAUDE_MD")" \
+                          || echo "$(t "  - Claude: no hay bloque ia-cortex (nada que hacer)" "  - Claude: no ia-cortex block (nothing to do)")"
+case $OC_MODO in
+  jq)
+    if (( ${#OC_ACTUALES[@]} )); then
+      echo "$(t "  - Quitar de \"instructions\" en $OPENCODE_JSON:" "  - Remove from \"instructions\" in $OPENCODE_JSON:")"
+      printf '      %s\n' "${OC_ACTUALES[@]}"
+    fi
+    if (( ${#OC_HUERFANAS[@]} )); then
+      c_warn "$(t "  - Posibles restos de una ruta antigua del cortex (se preguntara aparte):" "  - Possible leftovers from an old cortex path (asked separately):")"
+      printf '      %s\n' "${OC_HUERFANAS[@]}"
+    fi ;;
+  manual)
+    c_warn "$(t "  - OpenCode: no se puede editar opencode.json automaticamente (falta jq, JSON" "  - OpenCode: opencode.json cannot be edited automatically (jq missing, invalid")"
+    c_warn "$(t "    invalido o \"instructions\" no es una lista). Quita a mano estas lineas:" "    JSON or \"instructions\" is not a list). Remove these lines by hand:")"
+    echo "$OC_MANUAL" | sed 's/^/      /' ;;
+  *) echo "$(t "  - OpenCode: no hay rutas del cortex en opencode.json (nada que hacer)" "  - OpenCode: no cortex paths in opencode.json (nothing to do)")" ;;
+esac
+if [[ -n $JSONC_MANUAL ]]; then
+  c_warn "$(t "  - Tienes opencode.jsonc (no se edita). Quita a mano estas lineas:" "  - You have opencode.jsonc (not edited). Remove these lines by hand:")"
+  echo "$JSONC_MANUAL" | sed 's/^/      /'
+fi
+CMDS=()
+for c in "$HOME/.claude/commands/ia-cortex.md" "$HOME/.config/opencode/commands/ia-cortex.md"; do
+  [[ -f $c ]] && grep -q 'ia-cortex:comando' "$c" && CMDS+=("$c")
+done
+(( ${#CMDS[@]} )) && { echo "$(t "  - Quitar el comando /ia-cortex:" "  - Remove the /ia-cortex command:")"; printf '      %s\n' "${CMDS[@]}"; }
+[[ -d $CONF_DIR ]] && echo "$(t "  - Copiar y borrar $CONF_DIR (ruta y opciones guardadas)" "  - Back up and delete $CONF_DIR (saved path and options)")"
+echo
+if [[ $DRY_RUN == si ]]; then
+  c_info "$(t "--dry-run: este es el plan. No se ha cambiado nada." "--dry-run: this is the plan. Nothing was changed.")"; exit 0
+fi
+preguntar_sn "$(t "Seguir?" "Continue?")" || { c_warn "$(t "Cancelado. No se ha cambiado nada." "Cancelled. Nothing was changed.")"; exit 0; }
+
+QUITAR_OC=("${OC_ACTUALES[@]}")
+if (( ${#OC_HUERFANAS[@]} )); then
+  preguntar_sn "$(t "Quitar tambien las rutas antiguas de arriba?" "Also remove the old paths above?")" && QUITAR_OC+=("${OC_HUERFANAS[@]}")
+fi
+
+# --- Claude ----------------------------------------------------------------------
+if [[ $QUITA_CLAUDE == si ]]; then
+  backup_item claude "$CLAUDE_MD" >/dev/null
+  TMP="$(mktemp)"
+  INI="$MARCA_INI" FIN="$MARCA_FIN" awk '
+    $0==ENVIRON["INI"] {salto=1; next}
+    $0==ENVIRON["FIN"] {salto=0; next}
+    !salto {print}' "$CLAUDE_MD" > "$TMP"
+  # quita lineas en blanco sobrantes al final (awk, portable)
+  awk 'NF { for (i = 0; i < b; i++) print ""; b = 0; print; next } { b++ }' "$TMP" > "$CLAUDE_MD"
+  rm -f "$TMP"
+  c_ok "$(t "Claude: bloque ia-cortex quitado (copia en $BK_BASE/claude/$FECHA_BK/)" "Claude: ia-cortex block removed (backup in $BK_BASE/claude/$FECHA_BK/)")"
+fi
+
+# --- OpenCode ------------------------------------------------------------------
+if (( ${#QUITAR_OC[@]} )); then
+  backup_item opencode "$OPENCODE_JSON" >/dev/null
+  TMP="$(mktemp)"
+  jq --argjson q "$(printf '%s\n' "${QUITAR_OC[@]}" | jq -R . | jq -s .)" '
+    .instructions = (.instructions | map(select(. as $x | $q | index($x) | not)))
+    | if (.instructions | length) == 0 then del(.instructions) else . end
+  ' "$OPENCODE_JSON" > "$TMP"
+  cat "$TMP" > "$OPENCODE_JSON"; rm -f "$TMP"
+  c_ok "$(t "OpenCode: ${#QUITAR_OC[@]} ruta(s) quitada(s) (copia en $BK_BASE/opencode/$FECHA_BK/)" "OpenCode: ${#QUITAR_OC[@]} path(s) removed (backup in $BK_BASE/opencode/$FECHA_BK/)")"
+fi
+[[ $OC_MODO == manual || -n $JSONC_MANUAL ]] && c_warn "$(t "OpenCode: recuerda quitar a mano las lineas indicadas en el plan." "OpenCode: remember to remove by hand the lines shown in the plan.")"
+
+# --- comando /ia-cortex ---------------------------------------------------------
+for c in "${CMDS[@]}"; do
+  ia="claude"; [[ $c == */opencode/* ]] && ia="opencode"
+  backup_item "$ia" "$c" commands >/dev/null
+  rm -f -- "$c"
+  c_ok "$(t "Comando /ia-cortex quitado de $ia (copia en $BK_BASE/$ia/$FECHA_BK/commands/)" "/ia-cortex command removed from $ia (backup in $BK_BASE/$ia/$FECHA_BK/commands/)")"
+done
+
+# --- config propia -----------------------------------------------------------------
+if [[ -d $CONF_DIR ]]; then
+  backup_item ia-cortex "$CONF_FILE" >/dev/null
+  rm -r -- "$CONF_DIR"
+  c_ok "$(t "Borrado $CONF_DIR (copia en $BK_BASE/ia-cortex/$FECHA_BK/)" "Deleted $CONF_DIR (backup in $BK_BASE/ia-cortex/$FECHA_BK/)")"
+fi
+
+podar_backups
+find "$BK_BASE" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+
+echo
+c_ok "$(t "Desinstalado. La carpeta $CORTEX sigue intacta." "Uninstalled. The folder $CORTEX is untouched.")"
+echo "$(t "Para volver a conectarlo: ./install.sh" "To connect it again: ./install.sh")"

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# ia-cortex - Shared Markdown memory for AI coding agents
+# Copyright (C) 2026 Xosé Brais Noya García (@xoseng)
+# Licensed under the GNU General Public License v3.0 or later.
+# See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  uninstall.sh
 #  Desconecta ia-cortex de Claude Code y OpenCode.
@@ -23,7 +27,7 @@ DRY_RUN=no
 for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"
@@ -66,8 +70,8 @@ validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta rot
 CORTEX=""
 [[ -f $CONF_FILE ]] && CORTEX="$(sed -n 's/^CORTEX_DIR=//p' "$CONF_FILE")"
 if [[ -z $CORTEX ]]; then
-  read -r -p "$(t "No encuentro la ruta guardada. Ruta del cortex [/mnt/work/ia-cortex]: " "Saved path not found. Cortex path [/mnt/work/ia-cortex]: ")" CORTEX || true
-  CORTEX="${CORTEX:-/mnt/work/ia-cortex}"
+  read -r -p "$(t "No encuentro la ruta guardada. Ruta del cortex [$HOME/ia-cortex]: " "Saved path not found. Cortex path [$HOME/ia-cortex]: ")" CORTEX || true
+  CORTEX="${CORTEX:-$HOME/ia-cortex}"
 fi
 CORTEX="${CORTEX%/}"
 
@@ -83,7 +87,8 @@ fi
 # Si un fichero esta igual que su ultima copia, esa copia se MUEVE a la fecha
 # nueva (no hay dos copias seguidas iguales); si ha cambiado, se copia.
 # Si BK supera BACKUP_MAX_MB, se borran las copias mas antiguas, pero nunca la
-# ultima copia de cada fichero.
+# ultima copia de cada fichero. Se borra primero lo que mas ocupa (a igual
+# tamano, lo mas antiguo).
 preparar_backups() {   # preparar_backups <carpeta>
   BK="$1"; FECHA_BK="$FECHA"; local n=2
   while compgen -G "$BK/*/$FECHA_BK" >/dev/null; do FECHA_BK="${FECHA}_$n"; n=$((n+1)); done
@@ -103,9 +108,18 @@ iguales() {
   elif [[ -d $1 && -d $2 ]]; then diff -rq "$1" "$2" >/dev/null 2>&1
   else return 1; fi
 }
+# Lo que nunca se copia: cache de skills de la cuenta de Claude (se regenera sola)
+EXCLUIR_BACKUP=("claude:skills/synced")
 backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en $BK/<ia>/$FECHA_BK/
-  local ia="$1" src="$2" sub="${3:-}" nombre destdir prev
+  local ia="$1" src="$2" sub="${3:-}" nombre destdir prev ex tmpb=""
   [[ -e $src ]] || return 0
+  # si hay algo excluido dentro de esta carpeta, se copia primero sin ello
+  for ex in "${EXCLUIR_BACKUP[@]}"; do
+    if [[ ${ex%%:*} == "$ia" && ${ex#*:} == "$(basename "$src")/"* && -e $src/${ex#*:*/} ]]; then
+      [[ -z $tmpb ]] && { tmpb="$(mktemp -d)"; cp -a "$src" "$tmpb/"; src="$tmpb/$(basename "$src")"; }
+      rm -rf -- "${src:?}/${ex#*:*/}"
+    fi
+  done
   nombre="$(basename "$src")"; [[ -n $sub ]] && nombre="$sub/$nombre"
   destdir="$BK/$ia/$FECHA_BK"; [[ -n $sub ]] && destdir="$destdir/$sub"
   prev="$(ultima_copia "$ia" "$nombre")"
@@ -120,6 +134,8 @@ backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en 
     cp -a "$src" "$destdir/"
     echo "    $nombre"
   fi
+  [[ -n $tmpb ]] && rm -rf -- "$tmpb"
+  return 0
 }
 podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
   local max_kb=$(( ${BACKUP_MAX_MB:-50} * 1024 )) fecha ia item f2 hay_nueva borradas=0
@@ -139,10 +155,10 @@ podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
              ia="$(basename "$d")"
              while IFS= read -r fecha; do
                for e in "$BK/$ia/$fecha"/* "$BK/$ia/$fecha"/.[!.]*; do
-                 [[ -e $e ]] && printf '%s\t%s\t%s\n' "$fecha" "$ia" "$(basename "$e")"
+                 [[ -e $e ]] && printf '%s\t%s\t%s\t%s\n' "$(du -sk "$e" | cut -f1)" "$fecha" "$ia" "$(basename "$e")"
                done
              done < <(fechas_de "$ia")
-           done | sort)
+           done | sort -t $'\t' -k1,1nr -k2,2 | cut -f2-)
   (( borradas )) && c_info "$(t "Backups: borradas $borradas copia(s) antigua(s) (limite ${BACKUP_MAX_MB:-50} MB)" "Backups: deleted $borradas old copy(ies) (limit ${BACKUP_MAX_MB:-50} MB)")"
   (( $(du -sk "$BK" | cut -f1) > max_kb )) && \
     c_warn "$(t "Backups: siguen ocupando mas de ${BACKUP_MAX_MB:-50} MB (solo quedan ultimas copias). Sube BACKUP_MAX_MB en $CONF_FILE" "Backups: still over ${BACKUP_MAX_MB:-50} MB (only latest copies left). Raise BACKUP_MAX_MB in $CONF_FILE")"

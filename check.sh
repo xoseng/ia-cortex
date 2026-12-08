@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# ia-cortex - Shared Markdown memory for AI coding agents
+# Copyright (C) 2026 Xosé Brais Noya García (@xoseng)
+# Licensed under the GNU General Public License v3.0 or later.
+# See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  check.sh
 #  Comprueba si ia-cortex esta bien conectado y en buen estado.
@@ -19,7 +23,7 @@ esac
 [[ $IDIOMA == es ]] || IDIOMA=en
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 CONF_FILE="$HOME/.config/ia-cortex/config"
 CLAUDE_DIR="$HOME/.claude"
 CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"
@@ -250,13 +254,17 @@ if [[ $CARPETA_OK == si && -f $CORTEX/INDEX.md ]]; then
   fi
   (( total_notas == 0 )) || (( sin_cab + obsoletas + malas )) || ok "$(t "Todas las notas tienen cabecera y ninguna esta obsoleta" "Every note has a header and none is obsolete")"
 
-  # lo que se carga en cada sesion. Caracteres por token medidos en Claude:
-  # castellano ~2,2 (con /context: 1645 bytes -> 760 tokens); ingles ~3,25.
-  ratio_contenido=22; [[ ${CL:-en} == en ]] && ratio_contenido=32
+  # lo que se carga en cada sesion. Calibrado con /context de Claude Code
+  # (v2.0.0: INSTRUCTIONS.md 466, MY-RULES.md 17, INDEX.md 16 tokens): Claude no
+  # cuenta los comentarios <!-- -->, suma ~10 tokens por fichero, e ingles
+  # ~2,87 caracteres/token; castellano ~2,19 (v1: 1645 bytes -> 760 tokens).
+  ratio_contenido=219; [[ ${CL:-en} == en ]] && ratio_contenido=287
   tok=0
-  [[ -f $CORTEX/INSTRUCTIONS.md ]] && tok=$(( tok + $(wc -c < "$CORTEX/INSTRUCTIONS.md") * 10 / 32 ))
-  for f in MY-RULES.md INDEX.md; do
-    [[ -f $CORTEX/$f ]] && tok=$(( tok + $(wc -c < "$CORTEX/$f") * 10 / ratio_contenido ))
+  for f in INSTRUCTIONS.md MY-RULES.md INDEX.md; do
+    [[ -f $CORTEX/$f ]] || continue
+    r=$ratio_contenido; [[ $f == INSTRUCTIONS.md ]] && r=287
+    b=$(sin_comentarios "$CORTEX/$f" | wc -c)
+    tok=$(( tok + b * 100 / r + 10 ))
   done
   if (( tok > 2000 )); then av "$(t "Carga fija del cortex: ~$tok tokens por sesion (recomendado < 2000): acorta MY-RULES.md o el indice" "Cortex fixed load: ~$tok tokens per session (recommended < 2000): shorten MY-RULES.md or the index")"
   else ok "$(t "Carga fija del cortex: ~$tok tokens por sesion (exacto en Claude con /context)" "Cortex fixed load: ~$tok tokens per session (exact in Claude with /context)")"; fi

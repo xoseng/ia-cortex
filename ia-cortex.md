@@ -1,7 +1,7 @@
 ---
 description: Manage the ia-cortex memory (topics, rules, sync, check). E.g.: /ia-cortex topics
 ---
-<!-- ia-cortex:comando v2.0.0 -->
+<!-- ia-cortex:comando v2.0.1 -->
 ia-cortex command. Arguments received: "$ARGUMENTS"
 
 **Cortex path:** the "Cortex path" line in INSTRUCTIONS.md. If missing, read
@@ -17,15 +17,16 @@ too (shown in brackets).
 Reply ONLY with the help block in the user's language, copied verbatim:
 
 ```
-ia-cortex v2.0.0 · shared memory for your AIs
+ia-cortex v2.0.1 · shared memory for your AIs
 
 TOPICS (notes in topics/, grouped in areas)
   /ia-cortex topics                  tree of areas and notes (read only)
-  /ia-cortex topics work             one area only
-  /ia-cortex topics show work/erp    show a note (or use its number)
+  /ia-cortex topics homelab          one area only
+  /ia-cortex topics show homelab/nas show a note (or use its number)
   /ia-cortex topics add <text>       store something new (suggests the area)
+  /ia-cortex topics add homelab/nas <text>   ...straight into that area/note
   /ia-cortex topics edit 3 <change>  edit a note
-  /ia-cortex topics mv 3 home        move a note or area
+  /ia-cortex topics mv 3 study       move a note or area
   /ia-cortex topics rm 3             delete a note
 
 RULES (M = MY-RULES.md, G = general rules in CLAUDE.md)
@@ -45,15 +46,16 @@ You can also just ask in your own words: "what topics do I have?"
 ```
 
 ```
-ia-cortex v2.0.0 · memoria compartida para tus IAs
+ia-cortex v2.0.1 · memoria compartida para tus IAs
 
 TEMAS (notas en topics/, organizadas por áreas)
   /ia-cortex temas                   árbol de áreas y notas (solo lectura)
-  /ia-cortex temas work              solo un área
-  /ia-cortex temas ver work/erp      ver una nota (o por su número)
+  /ia-cortex temas homelab           solo un área
+  /ia-cortex temas ver homelab/nas   ver una nota (o por su número)
   /ia-cortex temas add <texto>       guardar algo nuevo (te propone el área)
+  /ia-cortex temas add homelab/nas <texto>   ...directo en esa área/nota
   /ia-cortex temas edit 3 <cambio>   editar una nota
-  /ia-cortex temas mv 3 home         mover una nota o área
+  /ia-cortex temas mv 3 study        mover una nota o área
   /ia-cortex temas rm 3              borrar una nota
 
 NORMAS (M = MY-RULES.md, G = generales de CLAUDE.md)
@@ -75,7 +77,7 @@ También puedes pedirlo con tus palabras: "¿qué temas tengo?"
 ## `topics` (temas): notes in `topics/`
 Notes are grouped in areas (folders with their own INDEX.md); see GUIDE.md.
 A note is referred to by its path inside `topics/` without `.md` (e.g.
-`work/erp`), by its number in the `topics` list, or by its index text; if
+`homelab/nas`), by its number in the `topics` list, or by its index text; if
 several match, ask which one.
 - **`topics [area]`**: READ ONLY. Numbered tree from INDEX.md (or from the
   given area): areas with their note count and, below, each note with its
@@ -84,8 +86,14 @@ several match, ask which one.
   With many notes, show only areas and offer to open one. Then warn about notes
   without header or index entry, broken links and indexes over 30 entries.
 - **`topics show <note>`** (ver): show the note as is.
-- **`topics add <text>`** (guardar, añadir): follow GUIDE.md. Propose the area
-  (or a new one), file, exact text and index line; wait for OK.
+- **`topics add [<target>] <text>`** (guardar, añadir): follow GUIDE.md.
+  If the first word after `add` is a path (lowercase words joined by `/`, e.g.
+  `homelab/nas`, or an area ending in `/`, e.g. `homelab/`), it is the target:
+  `area/note` = that note (create it, or update it if it exists); `area/` = that
+  area, you choose the note name. Use the target as given: do not propose another
+  area (only warn if it breaks GUIDE.md, e.g. more than 2 levels). Without a
+  target, propose the area (or a new one). In both cases show the file, exact
+  text and index lines; wait for OK.
 - **`topics edit <note> [change]`** (editar): show the note; if no change is
   given, ask. Show before/after and wait for OK. Update the header (add it if
   missing). If what it covers changes, propose updating its index line.

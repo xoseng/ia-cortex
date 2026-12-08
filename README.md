@@ -48,14 +48,14 @@ ia-cortex/
 ├── INDEX.md          ← always loaded: one line per AREA
 ├── GUIDE.md          ← read only when writing: format and organization rules
 ├── topics/           ← your notes, grouped in areas
-│   ├── work/
+│   ├── homelab/
 │   │   ├── INDEX.md  ← one line per note in this area
-│   │   ├── erp.md
-│   │   └── nas.md
-│   ├── fp-master/
+│   │   ├── nas.md
+│   │   └── router.md
+│   ├── study/
 │   │   ├── INDEX.md
-│   │   └── module-1/ ← sub-area (2 levels max)
-│   └── plex.md       ← a standalone note
+│   │   └── kubernetes/ ← sub-area (2 levels max)
+│   └── media-server.md ← a standalone note
 ├── backup-configs/   ← dated backups of your agent configs
 └── scripts/          ← install.sh, uninstall.sh, check.sh, sync.sh, ia-cortex.md
 ```
@@ -97,7 +97,7 @@ cd ia-cortex
 ./install.sh --dry-run  # only show the plan, change nothing
 ```
 
-The installer asks for the cortex path (default `/mnt/work/ia-cortex`), shows a
+The installer asks for the cortex path (default `~/ia-cortex`), shows a
 **plan**, and does nothing until you answer yes. Then it:
 
 1. Creates the cortex structure (never overwrites your notes).
@@ -126,11 +126,12 @@ files under *Memory files*) and `/ia-cortex help`. Or run `scripts/check.sh`.
 |---|---|
 | `/ia-cortex` or `/ia-cortex help` | Fixed help text (no tokens wasted) |
 | `/ia-cortex topics` | Tree of areas and notes with status and date (read only) |
-| `/ia-cortex topics work` | One area only |
-| `/ia-cortex topics show work/erp` | Show a note (by path or by its number) |
+| `/ia-cortex topics homelab` | One area only |
+| `/ia-cortex topics show homelab/nas` | Show a note (by path or by its number) |
 | `/ia-cortex topics add <text>` | Store something new (suggests the area) |
+| `/ia-cortex topics add homelab/nas <text>` | Store it straight into that area/note |
 | `/ia-cortex topics edit 3 <change>` | Edit a note (before/after, waits for OK) |
-| `/ia-cortex topics mv 3 home` | Move a note or area (`git mv`, updates indexes) |
+| `/ia-cortex topics mv 3 study` | Move a note or area (`git mv`, updates indexes) |
 | `/ia-cortex topics rm 3` | Delete a note (recoverable from Git) |
 | `/ia-cortex rules` | All rules, numbered (M = MY-RULES.md, G = CLAUDE.md), flags clashes |
 | `/ia-cortex rules add <text>` | Add a rule (MY-RULES.md by default; `--pc` = this machine only) |
@@ -140,8 +141,8 @@ files under *Memory files*) and `/ia-cortex help`. Or run `scripts/check.sh`.
 
 Spanish aliases work too: `temas`, `normas`, `ver`, `guardar`, `editar`, `borrar`.
 
-**You don't need the command.** "What do I have about the ERP?", "add the
-nslookup to the ERP note", "what rules do I have?" — the agent follows the same
+**You don't need the command.** "What do I have about the NAS?", "add the
+backup schedule to the NAS note", "what rules do I have?" — the agent follows the same
 flow. Nothing is written until it shows you the change and you say OK.
 
 ## Content language
@@ -192,7 +193,7 @@ merge and waits for OK; or undo with `git -C <cortex> rebase --abort`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `CORTEX_DIR` | `/mnt/work/ia-cortex` | Cortex path |
+| `CORTEX_DIR` | `~/ia-cortex` | Cortex path |
 | `VERSION` | — | Installed version |
 | `CONTENT_LANG` | `en` | Language of stored content |
 | `RULES_TARGET` | `my-rules` | Where `rules add` writes: `my-rules` or `claude` |
@@ -259,11 +260,22 @@ tests/run.sh          # all (about 15 s)
 tests/run.sh sync     # only tests whose name contains "sync"
 ```
 Every test runs in a temporary `HOME`, so your real configuration is never
-touched. Covers version consistency, install, reinstall, `--dry-run`, special paths, broken markers,
+touched. Covers personal data, version consistency, default path, install, reinstall, `--dry-run`, special paths, broken markers,
 OpenCode edge cases, v1 migration, older-version warning, Git and secrets hook,
 GitHub without login, backups, sync with conflicts, index checks, languages and
-uninstall (97 checks). Run it before publishing a new version.
+uninstall (115 checks). Run it before publishing a new version.
+
+**Keep personal data out of the repo:** the tests fail if any private IP
+(`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`) appears in the published files; use
+documentation addresses (`192.0.2.x`) in examples. You can also list your own
+words (company name, hostnames, paths) one per line in
+`tests/personal-strings.txt`: the tests will fail if any of them appears. That
+file is in `.gitignore`, so the list itself is never published.
 
 ## License
 
-[GNU GPL v3](LICENSE).
+Copyright (C) 2026 Xosé Brais Noya García ([@xoseng](https://github.com/xoseng)).
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE). You can
+use, study, share and modify it freely. If you distribute a modified version,
+it must also be licensed under the GPL v3 and come with its source code.

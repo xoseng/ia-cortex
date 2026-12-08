@@ -58,6 +58,22 @@ if prueba "versiones"; then
   done
 fi
 
+if prueba "datos personales"; then
+  # Ficheros publicados del repo (sin .git ni la lista local de palabras)
+  mapfile -t PUB < <(find "$RAIZ" -type f ! -path '*/.git/*' ! -name personal-strings.txt ! -name LICENSE | sort)
+  ips="$(grep -noE '\b(192\.168|10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}\b' "${PUB[@]}" || true)"
+  igual "sin IPs privadas reales (usar 192.0.2.x, RFC 5737)" "$ips" ""
+  # Lista local, NO publicada: tests/personal-strings.txt (una palabra por linea)
+  if [[ -f $RAIZ/tests/personal-strings.txt ]]; then
+    while IFS= read -r w; do
+      [[ -z $w || $w == \#* ]] && continue
+      hit="$(grep -rliF -- "$w" "${PUB[@]}" || true)"
+      igual "no aparece '$w'" "$hit" ""
+    done < "$RAIZ/tests/personal-strings.txt"
+    si "personal-strings.txt no esta en git" "! git -C '$RAIZ' ls-files --error-unmatch tests/personal-strings.txt >/dev/null 2>&1"
+  fi
+fi
+
 if prueba "instalacion nueva"; then
   entorno; out="$(inst "$C" s n)"
   for f in INSTRUCTIONS.md GUIDE.md MY-RULES.md INDEX.md README.md; do si "existe $f" "[[ -f '$C/$f' ]]"; done
@@ -130,7 +146,7 @@ if prueba "migracion v1"; then
   mkdir -p "$C/temas" "$C/backup-configs" "$C/scripts"
   printf '# ia-cortex: instrucciones\nRuta del cortex: %s\n' "$C" > "$C/INSTRUCCIONES.md"
   printf '# Indice\n- [Equipos](temas/equipos.md): servidores\n' > "$C/INDICE.md"
-  printf '# Equipos\n| ERP | 192.168.116.251 |\n' > "$C/temas/equipos.md"
+  printf '# Equipos\n| Router | 192.0.2.10 |\n' > "$C/temas/equipos.md"
   git -C "$C" init -q && git -C "$C" add -A && git -C "$C" commit -qm "v1"
   mkdir -p "$HOME/.config/ia-cortex"; echo "CORTEX_DIR=$C" > "$HOME/.config/ia-cortex/config"
   printf '\n<!-- ia-cortex:inicio -->\n@%s/INSTRUCCIONES.md\n@%s/INDICE.md\n<!-- ia-cortex:fin -->\n' "$C" "$C" >> "$HOME/.claude/CLAUDE.md"
@@ -164,7 +180,7 @@ if prueba "git y secretos"; then
     si "push bloqueado: ${s:0:20}" "! git -C '$C' push -q origin main &>/dev/null"
     git -C "$C" reset -q --hard HEAD~1
   done
-  echo "The NAS password is in /etc/samba/credentials/nas" > "$C/topics/y.md"; git -C "$C" add -A; git -C "$C" commit -qm y
+  echo "The NAS password is in /etc/example/credentials/nas" > "$C/topics/y.md"; git -C "$C" add -A; git -C "$C" commit -qm y
   si "mencion sin valor: no es falso positivo" "git -C '$C' push -q origin main &>/dev/null"
 fi
 
@@ -193,9 +209,9 @@ if prueba "sync"; then
   inst "$A" s s n s n >/dev/null; git init -q --bare "$T/gh.git"; git -C "$A" remote add origin "$T/gh.git"
   out="$(bash "$RAIZ/sync.sh" "$A" 2>&1 | limpio)"; si "primera subida" "grep -q 'Pushed 1' <<<\"\$out\""
   git clone -q "$T/gh.git" "$B"; cp "$A/.git/hooks/pre-push" "$B/.git/hooks/"
-  nota "$A/topics/erp.md" ERP; echo "- [ERP](topics/erp.md): ERP" >> "$A/INDEX.md"
+  nota "$A/topics/router.md" Router; echo "- [Router](topics/router.md): router" >> "$A/INDEX.md"
   printf 's\n' | bash "$RAIZ/sync.sh" "$A" >/dev/null 2>&1; bash "$RAIZ/sync.sh" "$B" >/dev/null 2>&1
-  si "la nota llega al otro equipo" "[[ -f '$B/topics/erp.md' ]]"
+  si "la nota llega al otro equipo" "[[ -f '$B/topics/router.md' ]]"
   echo "- [Red](topics/red.md): red" >> "$A/INDEX.md"; echo "- [NAS](topics/nas.md): nas" >> "$B/INDEX.md"
   printf 's\n' | bash "$RAIZ/sync.sh" "$A" >/dev/null 2>&1
   out="$(printf 's\n' | bash "$RAIZ/sync.sh" "$B" 2>&1 | limpio)"
@@ -208,18 +224,18 @@ fi
 
 if prueba "check indices"; then
   entorno; inst "$C" s n >/dev/null
-  nota "$C/topics/work/erp.md"; nota "$C/topics/plex.md"
-  echo "- [Work](topics/work/INDEX.md): ERP" >> "$C/INDEX.md"; echo "- [Plex](topics/plex.md): plex" >> "$C/INDEX.md"
-  printf '# Work\n- [ERP](erp.md): erp\n' > "$C/topics/work/INDEX.md"
+  nota "$C/topics/homelab/router.md"; nota "$C/topics/media-server.md"
+  echo "- [Homelab](topics/homelab/INDEX.md): router" >> "$C/INDEX.md"; echo "- [Media server](topics/media-server.md): media" >> "$C/INDEX.md"
+  printf '# Homelab\n- [Router](router.md): router\n' > "$C/topics/homelab/INDEX.md"
   igual "arbol correcto: sin errores" "$(check_rc)" 0
   si "arbol correcto: sin avisos de indices" "! check | grep -qE 'not linked|no entry|links to'"
-  echo "- [Roto](no-existe.md): x" >> "$C/topics/work/INDEX.md"; igual "enlace roto = error" "$(check_rc)" 1
-  sed -i '/Roto/d' "$C/topics/work/INDEX.md"; nota "$C/topics/work/suelta.md"
-  si "nota sin indexar avisada" "check | grep -q 'no entry in any index: topics/work/suelta.md'"
+  echo "- [Roto](no-existe.md): x" >> "$C/topics/homelab/INDEX.md"; igual "enlace roto = error" "$(check_rc)" 1
+  sed -i '/Roto/d' "$C/topics/homelab/INDEX.md"; nota "$C/topics/homelab/suelta.md"
+  si "nota sin indexar avisada" "check | grep -q 'no entry in any index: topics/homelab/suelta.md'"
   mkdir -p "$C/topics/casa"; nota "$C/topics/casa/a.md"; igual "carpeta sin INDEX.md = error" "$(check_rc)" 1
-  rm -r "$C/topics/casa"; printf -- '# sin cabecera\n' > "$C/topics/work/suelta.md"
+  rm -r "$C/topics/casa"; printf -- '# sin cabecera\n' > "$C/topics/homelab/suelta.md"
   si "nota sin cabecera avisada" "check | grep -q 'without header.*suelta'"
-  for i in $(seq 1 41); do echo "- [n$i](erp.md): x" >> "$C/topics/work/INDEX.md"; done
+  for i in $(seq 1 41); do echo "- [n$i](router.md): x" >> "$C/topics/homelab/INDEX.md"; done
   igual "indice de mas de 40 = error" "$(check_rc)" 1
 fi
 
@@ -240,6 +256,62 @@ if prueba "desinstalar"; then
   si "config quitada" "[[ ! -e '$HOME/.config/ia-cortex' ]]"
   si "notas intactas" "[[ -f '$C/topics/mia.md' ]]"
   inst "$C" s n >/dev/null; si "reinstalar reconecta" "grep -q 'ia-cortex:inicio' '$HOME/.claude/CLAUDE.md'"
+fi
+
+if prueba "ruta por defecto"; then
+  entorno; printf '\ny\nn\n' | bash "$RAIZ/install.sh" >/dev/null 2>&1
+  si "Enter instala en ~/ia-cortex" "[[ -f '$HOME/ia-cortex/INSTRUCTIONS.md' ]]"
+fi
+
+if prueba "backups sin cache de skills"; then
+  entorno; mkdir -p "$HOME/.claude/skills/mia" "$HOME/.claude/skills/synced/x"
+  echo s > "$HOME/.claude/skills/mia/SKILL.md"; echo c > "$HOME/.claude/skills/synced/x/f"
+  inst "$C" s n >/dev/null
+  si "copia la skill propia" "ls '$C'/backup-configs/claude/*/skills/mia/SKILL.md >/dev/null 2>&1"
+  si "no copia skills/synced" "! ls -d '$C'/backup-configs/claude/*/skills/synced >/dev/null 2>&1"
+  si "el original sigue intacto" "[[ -f '$HOME/.claude/skills/synced/x/f' ]]"
+  echo c2 >> "$HOME/.claude/skills/synced/x/f"; sleep 1; out="$(inst "$C" s n)"
+  si "cambio solo en la cache: sin copia nueva" "grep -q 'skills (unchanged' <<<\"\$out\""
+  echo s2 >> "$HOME/.claude/skills/mia/SKILL.md"; sleep 1
+  igual "cambio en skill propia: copia nueva" "$(inst "$C" s n | grep -c '^    skills$')" 1
+fi
+
+if prueba "poda por tamano"; then
+  entorno; mkdir -p "$HOME/.claude/skills/g"; echo v > "$HOME/.claude/CLAUDE.md"
+  inst "$C" s n >/dev/null; sed -i 's/^BACKUP_MAX_MB=.*/BACKUP_MAX_MB=1/' "$HOME/.config/ia-cortex/config"
+  for i in 1 2 3; do echo "v$i" >> "$HOME/.claude/CLAUDE.md"; head -c 450000 /dev/urandom > "$HOME/.claude/skills/g/d.bin"; sleep 1; inst "$C" s n >/dev/null; done
+  igual "conserva todas las versiones pequenas de CLAUDE.md" "$(ls "$C"/backup-configs/claude/*/CLAUDE.md | wc -l | tr -d ' ')" 4
+  si "por debajo del limite" "(( \$(du -sk '$C/backup-configs' | cut -f1) <= 1024 ))"
+fi
+
+if prueba "readme gestionado"; then
+  entorno; inst "$C" s n >/dev/null
+  si "README con marcador" "head -1 '$C/README.md' | grep -q 'ia-cortex:readme v'"
+  printf '# ia-cortex\n\nREADME antiguo con temas/ e INDICE.md\n' > "$C/README.md"; inst "$C" s n >/dev/null
+  si "README antiguo sustituido" "head -1 '$C/README.md' | grep -q 'ia-cortex:readme v'"
+  si "copia del README antiguo" "grep -lq 'README antiguo' '$C'/backup-configs/ia-cortex/*/README.md"
+  printf '# Mi cortex\npropio\n' > "$C/README.md"; inst "$C" s n >/dev/null
+  si "README propio no se toca" "grep -q '^# Mi cortex' '$C/README.md'"
+fi
+
+if prueba "confirmar subida de backups"; then
+  entorno; out="$(inst "$C" s s s n n n)"
+  si "avisa de cuantos ficheros y tamano" "grep -q 'This would push [0-9]* file' <<<\"\$out\""
+  si "si no se confirma, no se suben" "grep -q '^SYNC_BACKUPS=no' '$HOME/.config/ia-cortex/config'"
+  entorno; inst "$C" s s s s n n >/dev/null
+  si "si se confirma, se suben" "grep -q '^SYNC_BACKUPS=si' '$HOME/.config/ia-cortex/config'"
+fi
+
+if prueba "aviso backups de version anterior"; then
+  entorno; mkdir -p "$C/temas" "$C/backup-configs/claude/x"; echo a > "$C/backup-configs/claude/x/CLAUDE.md"; echo i > "$C/INDICE.md"
+  git -C "$C" init -q && git -C "$C" add -A && git -C "$C" commit -qm v1
+  out="$(printf '%s\n' "$C" | bash "$RAIZ/install.sh" --dry-run 2>&1 | limpio)"
+  si "el plan avisa de backups ya en git" "grep -q 'already in git (older version)' <<<\"\$out\""
+fi
+
+if prueba "estimacion de tokens"; then
+  entorno; inst "$C" s n >/dev/null; n=$(check | sed -n 's/.*fixed load: ~\([0-9]*\).*/\1/p')
+  si "carga fija estimada razonable (400-600; real ~500)" "(( n >= 400 && n <= 600 ))"
 fi
 
 # =============================================================================

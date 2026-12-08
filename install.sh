@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# ia-cortex - Shared Markdown memory for AI coding agents
+# Copyright (C) 2026 Xosé Brais Noya García (@xoseng)
+# Licensed under the GNU General Public License v3.0 or later.
+# See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  install.sh
 #  Crea (o actualiza) ia-cortex: una memoria compartida en Markdown para
@@ -24,8 +28,8 @@ for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 siono() { if [[ $1 == si ]]; then t si yes; else printf no; fi; }
 
-VERSION="2.0.0"
-RUTA_DEFECTO="/mnt/work/ia-cortex"
+VERSION="2.0.1"
+RUTA_DEFECTO="$HOME/ia-cortex"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"
@@ -161,6 +165,12 @@ if [[ -d $CORTEX ]]; then
   done
   [[ -e $CORTEX/INSTRUCCIONES.md ]] && MIGRAR+=(INSTRUCCIONES.md)
 fi
+# backups que una version anterior ya subio a git
+BK_YA_EN_GIT=0
+SYNC_PREVIO="$( { sed -n 's/^SYNC_BACKUPS=//p' "$CONF_FILE" 2>/dev/null || true; } | tail -1)"
+if [[ $SYNC_PREVIO != si && -d $CORTEX/.git ]] && command -v git >/dev/null; then
+  BK_YA_EN_GIT=$(git -C "$CORTEX" ls-files backup-configs 2>/dev/null | wc -l)
+fi
 
 # version instalada y estado de INSTRUCTIONS.md
 VER_INST=""
@@ -201,11 +211,17 @@ if (( ${#MIGRAR[@]} )); then
   done
   c_warn "$(t "                    Tambien los INDICE.md de cada area, los enlaces y las cabeceras de las notas." "                    Also each area's INDICE.md, the links and the note headers.")"
 fi
+if (( BK_YA_EN_GIT > 0 )); then
+  c_warn "$(t "  Backups en git  : $BK_YA_EN_GIT fichero(s) de backup-configs/ ya estan en git (version anterior)." "  Backups in git  : $BK_YA_EN_GIT file(s) of backup-configs/ are already in git (older version).")"
+  c_warn "$(t "                    Si eliges no subir backups, dejan de subirse, pero lo ya subido sigue" "                    If you choose not to push backups they stop being pushed, but what was")"
+  c_warn "$(t "                    en el historial del repo. Para borrarlo tambien de ahi hay que reescribir" "                    already pushed stays in the repo history. Removing it from there needs")"
+  c_warn "$(t "                    el historial (git filter-repo) o empezar un repo nuevo." "                    a history rewrite (git filter-repo) or a fresh repo.")"
+fi
 echo "  Claude Code     : $(siono "$HAY_CLAUDE")"
 echo "  OpenCode        : $(siono "$HAY_OPENCODE")"
 echo
-echo "$(t "  1. Crear (si faltan) INDEX.md, MY-RULES.md, README.md, topics/, backup-configs/" "  1. Create (if missing) INDEX.md, MY-RULES.md, README.md, topics/, backup-configs/")"
-echo "$(t "     y crear o actualizar GUIDE.md (reglas para escribir; solo se lee al escribir)" "     and create or update GUIDE.md (writing rules; read only when writing)")"
+echo "$(t "  1. Crear (si faltan) INDEX.md, MY-RULES.md, topics/, backup-configs/" "  1. Create (if missing) INDEX.md, MY-RULES.md, topics/, backup-configs/")"
+echo "$(t "     y crear o actualizar GUIDE.md (reglas para escribir; solo se lee al escribir) y README.md" "     and create or update GUIDE.md (writing rules; read only when writing) and README.md")"
 case $INSTR_ESTADO in
   nuevo)      echo "$(t "     y crear INSTRUCTIONS.md (normas base de ia-cortex)" "     and create INSTRUCTIONS.md (ia-cortex base rules)")" ;;
   gestionado) echo "$(t "     y actualizar INSTRUCTIONS.md a la version $VERSION (copia previa si cambia)" "     and update INSTRUCTIONS.md to version $VERSION (backup first if it changes)")" ;;
@@ -238,7 +254,8 @@ preguntar_sn "$(t "Seguir?" "Continue?")" N || { c_warn "$(t "Cancelado. No se h
 # Si un fichero esta igual que su ultima copia, esa copia se MUEVE a la fecha
 # nueva (no hay dos copias seguidas iguales); si ha cambiado, se copia.
 # Si BK supera BACKUP_MAX_MB, se borran las copias mas antiguas, pero nunca la
-# ultima copia de cada fichero.
+# ultima copia de cada fichero. Se borra primero lo que mas ocupa (a igual
+# tamano, lo mas antiguo).
 preparar_backups() {   # preparar_backups <carpeta>
   BK="$1"; FECHA_BK="$FECHA"; local n=2
   while compgen -G "$BK/*/$FECHA_BK" >/dev/null; do FECHA_BK="${FECHA}_$n"; n=$((n+1)); done
@@ -258,9 +275,18 @@ iguales() {
   elif [[ -d $1 && -d $2 ]]; then diff -rq "$1" "$2" >/dev/null 2>&1
   else return 1; fi
 }
+# Lo que nunca se copia: cache de skills de la cuenta de Claude (se regenera sola)
+EXCLUIR_BACKUP=("claude:skills/synced")
 backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en $BK/<ia>/$FECHA_BK/
-  local ia="$1" src="$2" sub="${3:-}" nombre destdir prev
+  local ia="$1" src="$2" sub="${3:-}" nombre destdir prev ex tmpb=""
   [[ -e $src ]] || return 0
+  # si hay algo excluido dentro de esta carpeta, se copia primero sin ello
+  for ex in "${EXCLUIR_BACKUP[@]}"; do
+    if [[ ${ex%%:*} == "$ia" && ${ex#*:} == "$(basename "$src")/"* && -e $src/${ex#*:*/} ]]; then
+      [[ -z $tmpb ]] && { tmpb="$(mktemp -d)"; cp -a "$src" "$tmpb/"; src="$tmpb/$(basename "$src")"; }
+      rm -rf -- "${src:?}/${ex#*:*/}"
+    fi
+  done
   nombre="$(basename "$src")"; [[ -n $sub ]] && nombre="$sub/$nombre"
   destdir="$BK/$ia/$FECHA_BK"; [[ -n $sub ]] && destdir="$destdir/$sub"
   prev="$(ultima_copia "$ia" "$nombre")"
@@ -275,6 +301,8 @@ backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en 
     cp -a "$src" "$destdir/"
     echo "    $nombre"
   fi
+  [[ -n $tmpb ]] && rm -rf -- "$tmpb"
+  return 0
 }
 podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
   local max_kb=$(( ${BACKUP_MAX_MB:-50} * 1024 )) fecha ia item f2 hay_nueva borradas=0
@@ -294,10 +322,10 @@ podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
              ia="$(basename "$d")"
              while IFS= read -r fecha; do
                for e in "$BK/$ia/$fecha"/* "$BK/$ia/$fecha"/.[!.]*; do
-                 [[ -e $e ]] && printf '%s\t%s\t%s\n' "$fecha" "$ia" "$(basename "$e")"
+                 [[ -e $e ]] && printf '%s\t%s\t%s\t%s\n' "$(du -sk "$e" | cut -f1)" "$fecha" "$ia" "$(basename "$e")"
                done
              done < <(fechas_de "$ia")
-           done | sort)
+           done | sort -t $'\t' -k1,1nr -k2,2 | cut -f2-)
   (( borradas )) && c_info "$(t "Backups: borradas $borradas copia(s) antigua(s) (limite ${BACKUP_MAX_MB:-50} MB)" "Backups: deleted $borradas old copy(ies) (limit ${BACKUP_MAX_MB:-50} MB)")"
   (( $(du -sk "$BK" | cut -f1) > max_kb )) && \
     c_warn "$(t "Backups: siguen ocupando mas de ${BACKUP_MAX_MB:-50} MB (solo quedan ultimas copias). Sube BACKUP_MAX_MB en $CONF_FILE" "Backups: still over ${BACKUP_MAX_MB:-50} MB (only latest copies left). Raise BACKUP_MAX_MB in $CONF_FILE")"
@@ -424,8 +452,8 @@ cat <<EOF
 - INDEX.md (root) has one line per AREA (or per standalone note). Each area is
   a folder topics/<area>/ with its own INDEX.md, one line per note or sub-area.
   Links in each index are relative to its folder. Example:
-    INDEX.md                  - [Work](topics/work/INDEX.md): ERP, NAS, machines
-    topics/work/INDEX.md      - [ERP](erp.md): ERP server, IP, paths
+    INDEX.md                  - [Homelab](topics/homelab/INDEX.md): NAS, router, backups
+    topics/homelab/INDEX.md   - [NAS](nas.md): NAS model, IP, shares, backup schedule
 - Each line says what it contains (never "misc"). No index over 40 entries.
 - A standalone note in topics/ while it is a single thing. When a subject has
   or will have several notes, create its folder with its INDEX.md and link it
@@ -457,8 +485,8 @@ cat <<EOF
   backup-configs/<program>/<YYYY-MM-DD_HHMMSS>/ keeping its original path
   (e.g. backup-configs/system/2026-12-07_093000/etc/fstab).
 - If the file belongs to root, tell me: copying it will need sudo.
-- Never copy credential files (e.g. /etc/samba/credentials/,
-  ~/.claude/.credentials.json, ~/.claude.json, ~/.ssh/).
+- Never copy credential files (e.g. ~/.ssh/, .env files, *credentials* files,
+  ~/.claude/.credentials.json, ~/.claude.json).
 
 ## Git
 - If the cortex is a git repo, after changing it propose a commit with a short
@@ -469,11 +497,17 @@ EOF
 
 # instalar_gestionado <fichero> <funcion> <marcador> : crea o actualiza un fichero
 # que ia-cortex controla (con copia previa si cambia)
+# instalar_gestionado <fichero> <funcion> <marcador> [primera linea de versiones
+# antiguas sin marcador, que tambien se consideran de ia-cortex]
 instalar_gestionado() {
-  local f="$1" gen="$2" marca="$3" nombre tmp
+  local f="$1" gen="$2" marca="$3" antiguo="${4:-}" nombre tmp
   nombre="$(basename "$f")"; tmp="$(mktemp)"; "$gen" > "$tmp"
   if [[ ! -f $f ]]; then
     cat "$tmp" > "$f"; c_ok "$(t "Creado $nombre (v$VERSION)" "Created $nombre (v$VERSION)")"
+  elif [[ -n $antiguo ]] && ! grep -q "^<!-- ia-cortex:$marca v" "$f" && [[ "$(head -n1 "$f")" == "$antiguo" ]]; then
+    backup_item ia-cortex "$f" >/dev/null
+    cat "$tmp" > "$f"
+    c_ok "$(t "$nombre de una version anterior sustituido por el de v$VERSION (copia en backup-configs/ia-cortex/$FECHA_BK/)" "$nombre from an older version replaced with the v$VERSION one (backup in backup-configs/ia-cortex/$FECHA_BK/)")"
   elif ! grep -q "^<!-- ia-cortex:$marca v" "$f"; then
     c_warn "$(t "$nombre existe pero no es de ia-cortex: no se toca" "$nombre exists but is not from ia-cortex: left untouched")"
   elif cmp -s "$tmp" "$f"; then
@@ -508,7 +542,7 @@ cat > "$CORTEX/MY-RULES.md" <<'EOF'
 # My rules about the cortex
 <!-- Your own rules on how to use the cortex. ia-cortex never changes this file.
      If they clash with INSTRUCTIONS.md or GUIDE.md, these win. Example:
-- Company notes go in topics/work/
+- Work notes go in topics/work/
 -->
 EOF
   c_ok "$(t "Creado MY-RULES.md" "Created MY-RULES.md")"
@@ -518,18 +552,19 @@ if [[ ! -f $CORTEX/INDEX.md ]]; then
 cat > "$CORTEX/INDEX.md" <<'EOF'
 # ia-cortex index
 <!-- One line per area (or standalone note), saying what it contains:
-- [Work](topics/work/INDEX.md): ERP, NAS, machines, services
-- [Plex](topics/plex.md): home Plex server
+- [Homelab](topics/homelab/INDEX.md): NAS, router, backups
+- [Media server](topics/media-server.md): home media server
 Each area has its own INDEX.md with one line per note. -->
 EOF
   c_ok "$(t "Creado INDEX.md" "Created INDEX.md")"
 fi
 
-if [[ ! -f $CORTEX/README.md ]]; then
-cat > "$CORTEX/README.md" <<'EOF'
+generar_readme() {
+cat <<EOF
+<!-- ia-cortex:readme v$VERSION (do not edit: updated with each version) -->
 # ia-cortex
 
-Shared Markdown memory for Claude Code and OpenCode.
+Shared Markdown memory for Claude Code and OpenCode (version $VERSION).
 
 - INSTRUCTIONS.md: base rules (loaded every session; updated with each version).
 - GUIDE.md: detailed rules for writing (read only when writing; updated with each version).
@@ -541,8 +576,8 @@ Shared Markdown memory for Claude Code and OpenCode.
 
 Full documentation: README of the ia-cortex repository.
 EOF
-  c_ok "$(t "Creado README.md" "Created README.md")"
-fi
+}
+instalar_gestionado "$CORTEX/README.md" generar_readme readme "# ia-cortex"
 
 if [[ ! -f $CORTEX/.gitignore ]]; then
 cat > "$CORTEX/.gitignore" <<'EOF'
@@ -739,6 +774,13 @@ if preguntar_sn "$(t "Usar git en el cortex (historial y sincronizacion)?" "Use 
   if [[ -z $SYNC_BACKUPS ]]; then
     if preguntar_sn "$(t "Subir tambien backup-configs/ a git? (copias de configuracion)" "Also push backup-configs/ to git? (config backups)")" N; then
       SYNC_BACKUPS=si; else SYNC_BACKUPS=no; fi
+    if [[ $SYNC_BACKUPS == si ]]; then
+      nf=$(find "$CORTEX/backup-configs" -type f | wc -l)
+      tam="$(du -sh "$CORTEX/backup-configs" | cut -f1)"
+      c_warn "$(t "Se subirian a git $nf fichero(s) de backup-configs/ ($tam), y cada copia nueva despues." "This would push $nf file(s) of backup-configs/ ($tam) to git, and every new copy afterwards.")"
+      c_warn "$(t "Pueden llevar datos de tu equipo (rutas, IPs, configuracion). Lo subido queda en el historial." "They may hold details of your machine (paths, IPs, config). Whatever is pushed stays in history.")"
+      preguntar_sn "$(t "Seguro que quieres subirlos?" "Are you sure you want to push them?")" N || SYNC_BACKUPS=no
+    fi
     guardar_conf SYNC_BACKUPS "$SYNC_BACKUPS"
   else
     c_info "$(t "backup-configs/ en git: $SYNC_BACKUPS (para cambiarlo: SYNC_BACKUPS en $CONF_FILE)" "backup-configs/ in git: $SYNC_BACKUPS (to change it: SYNC_BACKUPS in $CONF_FILE)")"

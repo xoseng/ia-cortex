@@ -50,14 +50,14 @@ ia-cortex/
 ├── INDEX.md          ← siempre: una línea por ÁREA
 ├── GUIDE.md          ← solo al escribir: formato y organización
 ├── topics/           ← tus notas, agrupadas por áreas
-│   ├── work/
+│   ├── homelab/
 │   │   ├── INDEX.md  ← una línea por nota del área
-│   │   ├── erp.md
-│   │   └── nas.md
-│   ├── fp-master/
+│   │   ├── nas.md
+│   │   └── router.md
+│   ├── study/
 │   │   ├── INDEX.md
-│   │   └── module-1/ ← subárea (máximo 2 niveles)
-│   └── plex.md       ← nota suelta
+│   │   └── kubernetes/ ← subárea (máximo 2 niveles)
+│   └── media-server.md ← nota suelta
 ├── backup-configs/   ← copias fechadas de la configuración de tus agentes
 └── scripts/          ← install.sh, uninstall.sh, check.sh, sync.sh, ia-cortex.md
 ```
@@ -101,7 +101,7 @@ cd ia-cortex
 ./install.sh --dry-run  # solo enseña el plan, no cambia nada
 ```
 
-El instalador pregunta la ruta del cortex (por defecto `/mnt/work/ia-cortex`),
+El instalador pregunta la ruta del cortex (por defecto `~/ia-cortex`),
 enseña un **plan** y no hace nada hasta que respondes que sí. Después:
 
 1. Crea la estructura del cortex (nunca pisa tus notas).
@@ -132,11 +132,12 @@ tres ficheros en *Memory files*) y `/ia-cortex help`. O ejecuta `scripts/check.s
 |---|---|
 | `/ia-cortex` o `/ia-cortex help` | Ayuda fija (no gasta tokens) |
 | `/ia-cortex temas` | Árbol de áreas y notas con estado y fecha (solo lectura) |
-| `/ia-cortex temas work` | Solo un área |
-| `/ia-cortex temas ver work/erp` | Ver una nota (por ruta o por su número) |
+| `/ia-cortex temas homelab` | Solo un área |
+| `/ia-cortex temas ver homelab/nas` | Ver una nota (por ruta o por su número) |
 | `/ia-cortex temas add <texto>` | Guardar algo nuevo (te propone el área) |
+| `/ia-cortex temas add homelab/nas <texto>` | Guardarlo directamente en esa área/nota |
 | `/ia-cortex temas edit 3 <cambio>` | Editar una nota (antes/después, espera tu OK) |
-| `/ia-cortex temas mv 3 home` | Mover una nota o un área (`git mv`, actualiza índices) |
+| `/ia-cortex temas mv 3 study` | Mover una nota o un área (`git mv`, actualiza índices) |
 | `/ia-cortex temas rm 3` | Borrar una nota (se puede recuperar de Git) |
 | `/ia-cortex normas` | Todas las normas numeradas (M = MY-RULES.md, G = CLAUDE.md) y avisos de choques |
 | `/ia-cortex normas add <texto>` | Añadir una norma (por defecto a MY-RULES.md; `--pc` = solo este equipo) |
@@ -146,8 +147,8 @@ tres ficheros en *Memory files*) y `/ia-cortex help`. O ejecuta `scripts/check.s
 
 También valen en inglés: `topics`, `rules`, `show`.
 
-**No hace falta el comando.** "¿Qué tengo del ERP?", "añade a la nota del ERP el
-nslookup", "¿qué normas tengo?": el agente sigue el mismo flujo. No se escribe
+**No hace falta el comando.** "¿Qué tengo del NAS?", "añade a la nota del NAS el
+horario de copias", "¿qué normas tengo?": el agente sigue el mismo flujo. No se escribe
 nada hasta que te enseña el cambio y dices OK.
 
 ## Idioma del contenido
@@ -201,7 +202,7 @@ cómo juntarlas y espera tu OK. También puedes deshacer con
 
 | Clave | Por defecto | Para qué sirve |
 |---|---|---|
-| `CORTEX_DIR` | `/mnt/work/ia-cortex` | Ruta del cortex |
+| `CORTEX_DIR` | `~/ia-cortex` | Ruta del cortex |
 | `VERSION` | — | Versión instalada |
 | `CONTENT_LANG` | `en` | Idioma del contenido guardado |
 | `RULES_TARGET` | `my-rules` | Dónde escribe `normas add`: `my-rules` o `claude` |
@@ -271,12 +272,24 @@ tests/run.sh          # todos (unos 15 s)
 tests/run.sh sync     # solo los que contienen "sync" en el nombre
 ```
 Cada prueba usa un `HOME` temporal, así que nunca toca tu configuración real.
-Cubre coherencia de versiones, instalación, reinstalación, `--dry-run`, rutas especiales, marcadores
+Cubre datos personales, coherencia de versiones, ruta por defecto, instalación, reinstalación, `--dry-run`, rutas especiales, marcadores
 rotos, casos raros de OpenCode, migración desde la v1, aviso de versión más
 antigua, Git y hook de secretos, GitHub sin sesión, backups, sync con
-conflictos, comprobación de índices, idiomas y desinstalación (97
+conflictos, comprobación de índices, idiomas y desinstalación (115
 comprobaciones). Ejecútalo antes de publicar una versión nueva.
+
+**Sin datos personales en el repo:** los tests fallan si en los ficheros
+publicados aparece una IP privada (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`);
+en los ejemplos usa direcciones de documentación (`192.0.2.x`). Además, puedes
+poner tus propias palabras (nombre de la empresa, nombres de equipos, rutas),
+una por línea, en `tests/personal-strings.txt`: los tests fallarán si aparece
+alguna. Ese fichero está en el `.gitignore`, así que la lista nunca se publica.
 
 ## Licencia
 
-[GNU GPL v3](LICENSE).
+Copyright (C) 2026 Xosé Brais Noya García ([@xoseng](https://github.com/xoseng)).
+
+Publicado bajo la [GNU General Public License v3.0 o posterior](LICENSE). Puedes
+usarlo, estudiarlo, compartirlo y modificarlo libremente. Si distribuyes una
+versión modificada, tiene que seguir siendo GPL v3 e ir acompañada de su código
+fuente.

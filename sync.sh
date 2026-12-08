@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# ia-cortex - Shared Markdown memory for AI coding agents
+# Copyright (C) 2026 Xosé Brais Noya García (@xoseng)
+# Licensed under the GNU General Public License v3.0 or later.
+# See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  sync.sh
 #  Sincroniza el cortex con su repo remoto (GitHub): baja lo de otros equipos
@@ -22,7 +26,7 @@ esac
 [[ $IDIOMA == es ]] || IDIOMA=en
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 CONF_FILE="$HOME/.config/ia-cortex/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"
 

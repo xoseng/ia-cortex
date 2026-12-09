@@ -275,7 +275,7 @@ Cada prueba usa un `HOME` temporal, así que nunca toca tu configuración real.
 Cubre datos personales, coherencia de versiones, ruta por defecto, instalación, reinstalación, `--dry-run`, rutas especiales, marcadores
 rotos, casos raros de OpenCode, migración desde la v1, aviso de versión más
 antigua, Git y hook de secretos, GitHub sin sesión, backups, sync con
-conflictos, comprobación de índices, idiomas y desinstalación (115
+conflictos, comprobación de índices, idiomas y desinstalación (117
 comprobaciones). Ejecútalo antes de publicar una versión nueva.
 
 **Sin datos personales en el repo:** los tests fallan si en los ficheros

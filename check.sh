@@ -23,7 +23,7 @@ esac
 [[ $IDIOMA == es ]] || IDIOMA=en
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.1"
+VERSION="2.0.2"
 CONF_FILE="$HOME/.config/ia-cortex/config"
 CLAUDE_DIR="$HOME/.claude"
 CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"

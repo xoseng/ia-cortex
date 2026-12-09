@@ -27,7 +27,7 @@ DRY_RUN=no
 for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.1"
+VERSION="2.0.2"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"

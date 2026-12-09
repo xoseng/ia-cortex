@@ -28,7 +28,7 @@ for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 siono() { if [[ $1 == si ]]; then t si yes; else printf no; fi; }
 
-VERSION="2.0.1"
+VERSION="2.0.2"
 RUTA_DEFECTO="$HOME/ia-cortex"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"

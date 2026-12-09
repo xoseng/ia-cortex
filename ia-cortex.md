@@ -1,7 +1,7 @@
 ---
-description: Manage the ia-cortex memory (topics, rules, sync, check). E.g.: /ia-cortex topics
+description: "Manage the ia-cortex memory (topics, rules, sync, check). E.g.: /ia-cortex topics"
 ---
-<!-- ia-cortex:comando v2.0.1 -->
+<!-- ia-cortex:comando v2.0.2 -->
 ia-cortex command. Arguments received: "$ARGUMENTS"
 
 **Cortex path:** the "Cortex path" line in INSTRUCTIONS.md. If missing, read
@@ -17,7 +17,7 @@ too (shown in brackets).
 Reply ONLY with the help block in the user's language, copied verbatim:
 
 ```
-ia-cortex v2.0.1 · shared memory for your AIs
+ia-cortex v2.0.2 · shared memory for your AIs
 
 TOPICS (notes in topics/, grouped in areas)
   /ia-cortex topics                  tree of areas and notes (read only)
@@ -46,7 +46,7 @@ You can also just ask in your own words: "what topics do I have?"
 ```
 
 ```
-ia-cortex v2.0.1 · memoria compartida para tus IAs
+ia-cortex v2.0.2 · memoria compartida para tus IAs
 
 TEMAS (notas en topics/, organizadas por áreas)
   /ia-cortex temas                   árbol de áreas y notas (solo lectura)

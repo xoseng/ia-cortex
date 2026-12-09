@@ -58,6 +58,15 @@ if prueba "versiones"; then
   done
 fi
 
+if prueba "cabecera yaml del comando"; then
+  # Cabecera entre los dos primeros "---". Un valor sin comillas no puede llevar
+  # ": " (YAML lo toma como otra clave y OpenCode/GitHub fallan al leerlo).
+  cab="$(awk 'NR==1 && $0=="---"{c=1; next} c && $0=="---"{exit} c' "$RAIZ/ia-cortex.md")"
+  si "ia-cortex.md tiene cabecera con description" "grep -q '^description:' <<<\"\$cab\""
+  malas="$(grep -E '^[A-Za-z_-]+: [^\"'"'"'].*: ' <<<"$cab" || true)"
+  igual "valores con ': ' van entre comillas" "$malas" ""
+fi
+
 if prueba "datos personales"; then
   # Ficheros publicados del repo (sin .git ni la lista local de palabras)
   mapfile -t PUB < <(find "$RAIZ" -type f ! -path '*/.git/*' ! -name personal-strings.txt ! -name LICENSE | sort)

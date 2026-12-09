@@ -263,7 +263,7 @@ Every test runs in a temporary `HOME`, so your real configuration is never
 touched. Covers personal data, version consistency, default path, install, reinstall, `--dry-run`, special paths, broken markers,
 OpenCode edge cases, v1 migration, older-version warning, Git and secrets hook,
 GitHub without login, backups, sync with conflicts, index checks, languages and
-uninstall (115 checks). Run it before publishing a new version.
+uninstall (117 checks). Run it before publishing a new version.
 
 **Keep personal data out of the repo:** the tests fail if any private IP
 (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`) appears in the published files; use

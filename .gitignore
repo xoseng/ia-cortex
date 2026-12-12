@@ -1,2 +1,3 @@
+# Local list of personal data that must not be published (not in git)
 # Lista local de datos personales que no deben publicarse (no va a git)
 tests/personal-strings.txt

@@ -5,17 +5,25 @@
 # See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  uninstall.sh
+#  Disconnects ia-cortex from Claude Code and OpenCode.
 #  Desconecta ia-cortex de Claude Code y OpenCode.
 #
-#  - Quita el bloque ia-cortex de ~/.claude/CLAUDE.md (el resto no se toca).
-#  - Quita las rutas del cortex de "instructions" en opencode.json.
-#  - Borra ~/.config/ia-cortex (solo guarda la ruta).
-#  - NUNCA borra la carpeta del cortex: tus notas y backups se quedan.
-#  - Antes de cambiar nada guarda copia y espera tu OK.
+#  - Removes the ia-cortex block from ~/.claude/CLAUDE.md (the rest is untouched).
+#    Quita el bloque ia-cortex de ~/.claude/CLAUDE.md (el resto no se toca).
+#  - Removes the cortex paths from "instructions" in opencode.json.
+#    Quita las rutas del cortex de "instructions" en opencode.json.
+#  - Deletes ~/.config/ia-cortex (only ia-cortex settings: path, version, language...).
+#    Borra ~/.config/ia-cortex (solo los ajustes de ia-cortex: ruta, versión, idioma...).
+#  - NEVER deletes the cortex folder: your notes and backups stay.
+#    NUNCA borra la carpeta del cortex: tus notas y backups se quedan.
+#  - Before changing anything it makes a backup and waits for your OK.
+#    Antes de cambiar nada guarda copia y espera tu OK.
 # =============================================================================
 set -euo pipefail
 
-# --- idioma de los mensajes: --lang es|en, o el idioma del sistema ($LANG) -------
+# --- message language / idioma de los mensajes ------------------------------------
+# --lang es|en, or the system language ($LANG)
+# --lang es|en, o el idioma del sistema ($LANG)
 IDIOMA=en
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
 case "${1:-}" in
@@ -27,7 +35,7 @@ DRY_RUN=no
 for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.2"
+VERSION="3.0.0"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"
@@ -50,7 +58,7 @@ preguntar_sn() {
   [[ ${r:-N} =~ ^[sSyY]$ ]]
 }
 
-validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta roto
+validar_marcadores() {   # 0 = no block / sin bloque, 1 = valid block / bloque correcto, exits if broken / sale si está roto
   local f="$1" ni nf li lf
   ni=$(grep -cxF "$MARCA_INI" "$f" || true)
   nf=$(grep -cxF "$MARCA_FIN" "$f" || true)
@@ -66,7 +74,7 @@ validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta rot
   exit 1
 }
 
-# --- ruta del cortex -----------------------------------------------------------
+# --- cortex path / ruta del cortex ------------------------------------------------
 CORTEX=""
 [[ -f $CONF_FILE ]] && CORTEX="$(sed -n 's/^CORTEX_DIR=//p' "$CONF_FILE")"
 if [[ -z $CORTEX ]]; then
@@ -75,28 +83,34 @@ if [[ -z $CORTEX ]]; then
 fi
 CORTEX="${CORTEX%/}"
 
-# Donde guardar las copias: en el cortex si existe; si no, en ~/.local/share
+# Where to keep the backups: in the cortex if it exists; otherwise in ~/.local/share
+# Dónde guardar las copias: en el cortex si existe; si no, en ~/.local/share
 if [[ -d $CORTEX ]]; then
   BK_BASE="$CORTEX/backup-configs"
 else
   BK_BASE="$HOME/.local/share/ia-cortex-backups"
 fi
 
-# --- copias de seguridad (comunes a instalar/desinstalar) ----------------------
-# BK = carpeta de backups. Cada ejecucion usa una carpeta de fecha unica (FECHA_BK).
-# Si un fichero esta igual que su ultima copia, esa copia se MUEVE a la fecha
+# --- backups / copias de seguridad (install + uninstall) --------------------------
+# BK = backups folder. Each run uses its own unique date folder (FECHA_BK).
+# If a file is the same as its last copy, that copy is MOVED to the new date
+# (never two identical copies in a row); if it has changed, it is copied.
+# If BK goes over BACKUP_MAX_MB, the oldest copies are deleted, but never the
+# last copy of each file. The biggest go first (same size: the oldest first).
+# BK = carpeta de backups. Cada ejecución usa una carpeta de fecha única (FECHA_BK).
+# Si un fichero está igual que su última copia, esa copia se MUEVE a la fecha
 # nueva (no hay dos copias seguidas iguales); si ha cambiado, se copia.
-# Si BK supera BACKUP_MAX_MB, se borran las copias mas antiguas, pero nunca la
-# ultima copia de cada fichero. Se borra primero lo que mas ocupa (a igual
-# tamano, lo mas antiguo).
-preparar_backups() {   # preparar_backups <carpeta>
+# Si BK supera BACKUP_MAX_MB, se borran las copias más antiguas, pero nunca la
+# última copia de cada fichero. Se borra primero lo que más ocupa (a igual
+# tamaño, lo más antiguo).
+preparar_backups() {   # preparar_backups <folder/carpeta>
   BK="$1"; FECHA_BK="$FECHA"; local n=2
   while compgen -G "$BK/*/$FECHA_BK" >/dev/null; do FECHA_BK="${FECHA}_$n"; n=$((n+1)); done
 }
-fechas_de() {   # fechas_de <ia>  -> carpetas de fecha, de la mas nueva a la mas antigua
+fechas_de() {   # fechas_de <ai/ia>  -> date folders, newest first / carpetas de fecha, de la más nueva a la más antigua
   [[ -d $BK/$1 ]] && find "$BK/$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r
 }
-ultima_copia() {   # ultima_copia <ia> <nombre> -> ruta de la copia mas reciente
+ultima_copia() {   # ultima_copia <ai/ia> <name/nombre> -> path of the latest copy / ruta de la copia más reciente
   local f
   while IFS= read -r f; do
     [[ -e $BK/$1/$f/$2 ]] && { echo "$BK/$1/$f/$2"; return 0; }
@@ -108,11 +122,13 @@ iguales() {
   elif [[ -d $1 && -d $2 ]]; then diff -rq "$1" "$2" >/dev/null 2>&1
   else return 1; fi
 }
-# Lo que nunca se copia: cache de skills de la cuenta de Claude (se regenera sola)
+# Never copied: Claude account skills cache (it regenerates itself)
+# Lo que nunca se copia: caché de skills de la cuenta de Claude (se regenera sola)
 EXCLUIR_BACKUP=("claude:skills/synced")
-backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en $BK/<ia>/$FECHA_BK/
+backup_item() {   # backup_item <ai/ia> <source/origen> [subfolder/subcarpeta]  -> copy in / copia en $BK/<ia>/$FECHA_BK/
   local ia="$1" src="$2" sub="${3:-}" nombre destdir prev ex tmpb=""
   [[ -e $src ]] || return 0
+  # if something inside this folder is excluded, it is copied first without it
   # si hay algo excluido dentro de esta carpeta, se copia primero sin ello
   for ex in "${EXCLUIR_BACKUP[@]}"; do
     if [[ ${ex%%:*} == "$ia" && ${ex#*:} == "$(basename "$src")/"* && -e $src/${ex#*:*/} ]]; then
@@ -137,7 +153,7 @@ backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en 
   [[ -n $tmpb ]] && rm -rf -- "$tmpb"
   return 0
 }
-podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
+podar_backups() {   # deletes old copies if BK goes over BACKUP_MAX_MB / borra copias antiguas si BK supera BACKUP_MAX_MB
   local max_kb=$(( ${BACKUP_MAX_MB:-50} * 1024 )) fecha ia item f2 hay_nueva borradas=0
   [[ -d $BK ]] || return 0
   (( $(du -sk "$BK" | cut -f1) <= max_kb )) && return 0
@@ -148,7 +164,7 @@ podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
     while IFS= read -r f2; do
       [[ $f2 > $fecha && -e $BK/$ia/$f2/$item ]] && { hay_nueva=si; break; }
     done < <(fechas_de "$ia")
-    [[ $hay_nueva == si ]] || continue          # es la ultima copia: no se borra
+    [[ $hay_nueva == si ]] || continue          # last copy: not deleted / es la última copia: no se borra
     rm -rf -- "${BK:?}/$ia/$fecha/$item"; borradas=$((borradas+1))
     find "$BK/$ia" -mindepth 1 -type d -empty -delete 2>/dev/null || true
   done < <(for d in "$BK"/*/; do
@@ -170,14 +186,15 @@ BACKUP_MAX_MB="$( { sed -n 's/^BACKUP_MAX_MB=//p' "$CONF_FILE" 2>/dev/null || tr
 mkdir -p "$BK_BASE"
 preparar_backups "$BK_BASE"
 
-# --- que hay que quitar --------------------------------------------------------
+# --- what to remove / qué hay que quitar ------------------------------------------
 QUITA_CLAUDE=no
 if [[ -f $CLAUDE_MD ]]; then
   validar_marcadores "$CLAUDE_MD" || QUITA_CLAUDE=si
 fi
 
+# OpenCode: paths of the current cortex and possible leftovers of old paths
 # OpenCode: rutas del cortex actual y posibles restos de rutas antiguas
-OC_MODO=nada          # nada | jq (se edita) | manual (hay que editar a mano)
+OC_MODO=nada          # nada (nothing) | jq (edited / se edita) | manual (edit by hand / hay que editar a mano)
 OC_ACTUALES=(); OC_HUERFANAS=(); OC_MANUAL=""
 es_ruta_cortex() { [[ $1 =~ /(INSTRUCTIONS|INDEX|MY-RULES|INSTRUCCIONES|INDICE|MIS-NORMAS)\.md$ ]]; }
 if [[ -f $OPENCODE_JSON ]]; then
@@ -190,7 +207,8 @@ if [[ -f $OPENCODE_JSON ]]; then
     done < <(jq -r '.instructions[] | strings' "$OPENCODE_JSON")
     (( ${#OC_ACTUALES[@]} + ${#OC_HUERFANAS[@]} )) && OC_MODO=jq
   else
-    # sin jq, JSON invalido o "instructions" que no es una lista: no se edita
+    # no jq, invalid JSON or "instructions" is not a list: not edited
+    # sin jq, JSON inválido o "instructions" que no es una lista: no se edita
     OC_MANUAL="$(grep -nE '/(INSTRUCCIONES|INDICE|MIS-NORMAS)\.md' "$OPENCODE_JSON" || true)"
     [[ -n $OC_MANUAL ]] && OC_MODO=manual
   fi
@@ -231,7 +249,43 @@ for c in "$HOME/.claude/commands/ia-cortex.md" "$HOME/.config/opencode/commands/
   [[ -f $c ]] && grep -q 'ia-cortex:comando' "$c" && CMDS+=("$c")
 done
 (( ${#CMDS[@]} )) && { echo "$(t "  - Quitar el comando /ia-cortex:" "  - Remove the /ia-cortex command:")"; printf '      %s\n' "${CMDS[@]}"; }
+# global agents generated by ia-cortex (marker); your own agents are not touched
+# agentes globales generados por ia-cortex (marcador); los tuyos no se tocan
+AGS=()
+for d in "$HOME/.claude/agents" "$HOME/.config/opencode/agents"; do
+  [[ -d $d ]] || continue
+  while IFS= read -r a; do AGS+=("$a"); done < <(grep -l '^<!-- ia-cortex:agent v' "$d"/*.md 2>/dev/null || true)
+done
+if (( ${#AGS[@]} )); then
+  echo "$(t "  - Quitar los agentes globales generados por ia-cortex (los del cortex se quedan):" "  - Remove the global agents generated by ia-cortex (the cortex ones stay):")"
+  printf '      %s\n' "${AGS[@]}"
+fi
+echo "$(t "  - Los agentes generados dentro de tus proyectos (.claude/agents, .opencode/agents) no se tocan:" "  - Agents generated inside your projects (.claude/agents, .opencode/agents) are not touched:")"
+echo "$(t "    quitalos con scripts/agents.sh rm <nombre> --project <carpeta>" "    remove them with scripts/agents.sh rm <name> --project <folder>")"
 [[ -d $CONF_DIR ]] && echo "$(t "  - Copiar y borrar $CONF_DIR (ruta y opciones guardadas)" "  - Back up and delete $CONF_DIR (saved path and options)")"
+
+# Work not saved outside this machine: only a warning, nothing is blocked.
+# (A local commit was once lost when deleting and reinstalling.)
+# Trabajo no guardado fuera de este equipo: solo se avisa, no se bloquea nada.
+# (Una vez se perdió un commit local al borrar y reinstalar.)
+if [[ -d $CORTEX/.git ]] && command -v git >/dev/null; then
+  SIN_COMMIT=$(git -C "$CORTEX" status --porcelain 2>/dev/null | wc -l)
+  SIN_SUBIR=0
+  RAMA="$(git -C "$CORTEX" symbolic-ref --short HEAD 2>/dev/null || true)"
+  if git -C "$CORTEX" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    if [[ -n $RAMA ]] && git -C "$CORTEX" rev-parse -q --verify "refs/remotes/origin/$RAMA" >/dev/null; then
+      SIN_SUBIR=$(git -C "$CORTEX" rev-list --count "origin/$RAMA..HEAD")
+    elif git -C "$CORTEX" remote get-url origin >/dev/null 2>&1; then
+      SIN_SUBIR=$(git -C "$CORTEX" rev-list --count HEAD)
+    fi
+  fi
+  if (( SIN_COMMIT + SIN_SUBIR > 0 )); then
+    echo
+    (( SIN_COMMIT )) && c_warn "$(t "  ATENCION: $SIN_COMMIT fichero(s) del cortex con cambios sin commit." "  WARNING: $SIN_COMMIT cortex file(s) with uncommitted changes.")"
+    (( SIN_SUBIR )) && c_warn "$(t "  ATENCION: $SIN_SUBIR commit(s) sin subir a origin ($(git -C "$CORTEX" log --oneline "origin/$RAMA..HEAD" 2>/dev/null | head -3 | tr '\n' ' '))." "  WARNING: $SIN_SUBIR commit(s) not pushed to origin ($(git -C "$CORTEX" log --oneline "origin/$RAMA..HEAD" 2>/dev/null | head -3 | tr '\n' ' '))." )"
+    c_warn "$(t "  Desinstalar no los borra, pero si luego borras la carpeta se pierden: haz antes scripts/sync.sh" "  Uninstalling does not delete them, but if you then delete the folder they are lost: run scripts/sync.sh first")"
+  fi
+fi
 echo
 if [[ $DRY_RUN == si ]]; then
   c_info "$(t "--dry-run: este es el plan. No se ha cambiado nada." "--dry-run: this is the plan. Nothing was changed.")"; exit 0
@@ -251,7 +305,8 @@ if [[ $QUITA_CLAUDE == si ]]; then
     $0==ENVIRON["INI"] {salto=1; next}
     $0==ENVIRON["FIN"] {salto=0; next}
     !salto {print}' "$CLAUDE_MD" > "$TMP"
-  # quita lineas en blanco sobrantes al final (awk, portable)
+  # removes extra blank lines at the end (awk, portable)
+  # quita líneas en blanco sobrantes al final (awk, portable)
   awk 'NF { for (i = 0; i < b; i++) print ""; b = 0; print; next } { b++ }' "$TMP" > "$CLAUDE_MD"
   rm -f "$TMP"
   c_ok "$(t "Claude: bloque ia-cortex quitado (copia en $BK_BASE/claude/$FECHA_BK/)" "Claude: ia-cortex block removed (backup in $BK_BASE/claude/$FECHA_BK/)")"
@@ -270,7 +325,7 @@ if (( ${#QUITAR_OC[@]} )); then
 fi
 [[ $OC_MODO == manual || -n $JSONC_MANUAL ]] && c_warn "$(t "OpenCode: recuerda quitar a mano las lineas indicadas en el plan." "OpenCode: remember to remove by hand the lines shown in the plan.")"
 
-# --- comando /ia-cortex ---------------------------------------------------------
+# --- /ia-cortex command / comando /ia-cortex --------------------------------------
 for c in "${CMDS[@]}"; do
   ia="claude"; [[ $c == */opencode/* ]] && ia="opencode"
   backup_item "$ia" "$c" commands >/dev/null
@@ -278,7 +333,15 @@ for c in "${CMDS[@]}"; do
   c_ok "$(t "Comando /ia-cortex quitado de $ia (copia en $BK_BASE/$ia/$FECHA_BK/commands/)" "/ia-cortex command removed from $ia (backup in $BK_BASE/$ia/$FECHA_BK/commands/)")"
 done
 
-# --- config propia -----------------------------------------------------------------
+# --- generated global agents / agentes globales generados ------------------------
+for a in "${AGS[@]}"; do
+  ia="claude"; [[ $a == */opencode/* ]] && ia="opencode"
+  backup_item "$ia" "$a" agents >/dev/null
+  rm -f -- "$a"
+  c_ok "$(t "Agente quitado: $a (copia en $BK_BASE/$ia/$FECHA_BK/agents/)" "Agent removed: $a (backup in $BK_BASE/$ia/$FECHA_BK/agents/)")"
+done
+
+# --- own config / config propia ---------------------------------------------------
 if [[ -d $CONF_DIR ]]; then
   backup_item ia-cortex "$CONF_FILE" >/dev/null
   rm -r -- "$CONF_DIR"

@@ -5,15 +5,20 @@
 # See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  check.sh
-#  Comprueba si ia-cortex esta bien conectado y en buen estado.
+#  Checks whether ia-cortex is properly connected and in good shape.
+#  Comprueba si ia-cortex está bien conectado y en buen estado.
 #
-#  - SOLO LEE: no cambia nada y no se conecta a internet.
-#  - Uso: ./check.sh [ruta-del-cortex]
-#  - Sale con codigo 1 si hay algun error (los avisos no cuentan).
+#  - READ ONLY: changes nothing and does not connect to the internet.
+#    SOLO LEE: no cambia nada y no se conecta a internet.
+#  - Usage / uso: ./check.sh [cortex-path / ruta-del-cortex]
+#  - Exits with code 1 if there is any error (warnings do not count).
+#    Sale con código 1 si hay algún error (los avisos no cuentan).
 # =============================================================================
 set -uo pipefail
 
-# --- idioma de los mensajes: --lang es|en, o el idioma del sistema ($LANG) -------
+# --- message language / idioma de los mensajes ------------------------------------
+# --lang es|en, or the system language ($LANG)
+# --lang es|en, o el idioma del sistema ($LANG)
 IDIOMA=en
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
 case "${1:-}" in
@@ -23,7 +28,7 @@ esac
 [[ $IDIOMA == es ]] || IDIOMA=en
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.2"
+VERSION="3.0.0"
 CONF_FILE="$HOME/.config/ia-cortex/config"
 CLAUDE_DIR="$HOME/.claude"
 CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"
@@ -42,7 +47,7 @@ inf()  { printf '  \e[36mi\e[0m %s\n' "$*"; }
 sec()  { printf '\n\e[1m%s\e[0m\n' "$*"; }
 leer_conf() { [[ -f $CONF_FILE ]] && sed -n "s/^$1=//p" "$CONF_FILE" | tail -1 || true; }
 
-# --- configuracion ------------------------------------------------------------
+# --- config / configuración -------------------------------------------------------
 sec "$(t "Configuracion" "Configuration")"
 CORTEX="${1:-}"
 if [[ -n $CORTEX ]]; then
@@ -70,7 +75,7 @@ if [[ -z $VER_INST ]]; then
 elif [[ $VER_INST == "$VERSION" ]]; then ok "$(t "Version $VERSION" "Version $VERSION")"
 else av "$(t "Instalada la version $VER_INST y este check es de la $VERSION (vuelve a ejecutar el instalador)" "Installed version is $VER_INST and this check is $VERSION (run the installer again)")"; fi
 
-# --- carpeta ---------------------------------------------------------------------
+# --- folder / carpeta -------------------------------------------------------------
 sec "$(t "Carpeta del cortex" "Cortex folder")"
 CARPETA_OK=no
 if [[ -z $CORTEX ]]; then
@@ -101,6 +106,9 @@ else
     elif [[ $vi != "$VERSION" ]]; then av "$(t "INSTRUCTIONS.md es de la version $vi (este check es de la $VERSION)" "INSTRUCTIONS.md is from version $vi (this check is $VERSION)")"; fi
   fi
   [[ -d $CORTEX/topics ]] || er "$(t "Falta la carpeta topics/" "Missing folder topics/")"
+  for p in projects agents; do
+    [[ -d $CORTEX/$p ]] || av "$(t "Falta la carpeta $p/ (vuelve a ejecutar el instalador)" "Missing folder $p/ (run the installer again)")"
+  done
 fi
 CORTEX_CLAUDE="${CORTEX// /\\ }"
 
@@ -171,7 +179,7 @@ if command -v opencode >/dev/null || [[ -d $OPENCODE_DIR ]]; then
   fi
 fi
 
-# --- comando /ia-cortex ----------------------------------------------------------------
+# --- /ia-cortex command / comando /ia-cortex --------------------------------------
 sec "$(t "Comando /ia-cortex" "/ia-cortex command")"
 hay_ia=0
 for par in "claude:$CLAUDE_DIR" "opencode:$OPENCODE_DIR"; do
@@ -187,15 +195,34 @@ for par in "claude:$CLAUDE_DIR" "opencode:$OPENCODE_DIR"; do
 done
 (( hay_ia )) || inf "$(t "Ni Claude ni OpenCode detectados" "Neither Claude nor OpenCode detected")"
 
-# --- indices y notas (por niveles) ----------------------------------------------------
+# --- indexes and notes (by level) / índices y notas (por niveles) -----------------
 LIMITE_AVISO=30
 sin_comentarios() { awk '/<!--/{c=1} !c{print} /-->/{c=0}' "$1"; }
 if [[ $CARPETA_OK == si && -f $CORTEX/INDEX.md ]]; then
   sec "$(t "Indices y notas" "Indexes and notes")"
   declare -A ENLAZADO=()
+  # Three parts, same index rules: topics/ (general knowledge), projects/ (one
+  # project only) and agents/ (agent catalog). projects/ARCHIVED.md is the index
+  # of archived projects. Maximum folder depth under each part.
+  # Tres partes, mismas reglas de índices: topics/ (conocimiento general),
+  # projects/ (solo un proyecto) y agents/ (catálogo de agentes).
+  # projects/ARCHIVED.md es el índice de los proyectos archivados.
+  # Profundidad máxima de carpetas bajo cada parte.
+  PARTES=(); for p in topics projects agents; do [[ -d $CORTEX/$p ]] && PARTES+=("$p"); done
+  declare -A PROF_MAX=([topics]=2 [projects]=3 [agents]=1)
   INDICES=("$CORTEX/INDEX.md")
-  [[ -d $CORTEX/topics ]] && while IFS= read -r i; do INDICES+=("$i"); done \
-    < <(find "$CORTEX/topics" -type f -name INDEX.md | sort)
+  for p in "${PARTES[@]}"; do
+    while IFS= read -r i; do INDICES+=("$i"); done \
+      < <(find "$CORTEX/$p" -type f \( -name INDEX.md -o -path "$CORTEX/projects/ARCHIVED.md" \) | sort)
+  done
+  # notes of topics/ and projects/ (agents/ holds agent files, checked apart)
+  # notas de topics/ y projects/ (agents/ tiene ficheros de agente, se revisan aparte)
+  notas_de() {   # notas_de <part/parte...>
+    local p
+    for p in "$@"; do
+      [[ -d $CORTEX/$p ]] && find "$CORTEX/$p" -type f -name '*.md' ! -name INDEX.md ! -path "$CORTEX/projects/ARCHIVED.md" ! -path "$CORTEX/projects/*/agents/*"
+    done | sort
+  }
   rotos=0; grandes=0
   for idx in "${INDICES[@]}"; do
     base="$(dirname "$idx")"; rel_idx="${idx#"$CORTEX"/}"
@@ -205,7 +232,7 @@ if [[ $CARPETA_OK == si && -f $CORTEX/INDEX.md ]]; then
     while IFS= read -r destino; do
       [[ -z $destino ]] && continue
       abs="$(realpath -m "$base/$destino")"
-      if [[ -f $abs ]]; then ENLAZADO["$abs"]=1
+      if [[ -f $abs ]]; then ENLAZADO["$abs"]="$rel_idx"
       else er "$(t "$rel_idx enlaza a algo que no existe: $destino" "$rel_idx links to something that does not exist: $destino")"; rotos=1; fi
     done < <(sin_comentarios "$idx" | grep -o '](\([^)]*\.md\))' | sed 's/^](//; s/)$//')
   done
@@ -213,50 +240,129 @@ if [[ $CARPETA_OK == si && -f $CORTEX/INDEX.md ]]; then
   (( rotos ))   || ok "$(t "Todos los enlaces de los indices apuntan a ficheros que existen" "Every index link points to an existing file")"
 
   sueltas=0; sin_idx=0; hondas=0; nombres=0; total_notas=0
-  if [[ -d $CORTEX/topics ]]; then
-    # carpetas con notas: necesitan INDEX.md, y ese indice debe estar enlazado
+  for p in "${PARTES[@]}"; do
+    # folders with content need an INDEX.md, and that index must be linked
+    # carpetas con contenido: necesitan INDEX.md, y ese índice debe estar enlazado
     while IFS= read -r d; do
       [[ -z "$(find "$d" -maxdepth 1 -type f -name '*.md' ! -name INDEX.md -print -quit)" && \
          -z "$(find "$d" -mindepth 1 -maxdepth 1 -type d -print -quit)" ]] && continue
       rel="${d#"$CORTEX"/}"
-      if [[ ! -f $d/INDEX.md ]]; then er "$(t "Carpeta sin INDEX.md: $rel/" "Folder without INDEX.md: $rel/")"; sin_idx=1
+      # a project's own agents (projects/<p>/agents/) are listed in the project INDEX.md
+      # los agentes propios de un proyecto (projects/<p>/agents/) se listan en el INDEX.md del proyecto
+      if [[ $rel =~ ^projects/[^/]+/agents$ ]]; then :
+      elif [[ ! -f $d/INDEX.md ]]; then er "$(t "Carpeta sin INDEX.md: $rel/" "Folder without INDEX.md: $rel/")"; sin_idx=1
       elif [[ -z ${ENLAZADO["$(realpath -m "$d/INDEX.md")"]+x} ]]; then av "$(t "$rel/INDEX.md no esta enlazado desde el indice de arriba" "$rel/INDEX.md is not linked from the index above")"; sin_idx=1; fi
-      prof=$(tr -cd '/' <<<"${rel#topics}" | wc -c)
-      (( prof > 2 )) && { av "$(t "Mas de 2 niveles de carpetas: $rel/" "More than 2 folder levels: $rel/")"; hondas=1; }
-    done < <(find "$CORTEX/topics" -mindepth 1 -type d | sort)
-    # notas: enlazadas desde algun indice y con nombre limpio
+      prof=$(tr -cd '/' <<<"${rel#"$p"}" | wc -c)
+      (( prof > ${PROF_MAX[$p]} )) && { av "$(t "Mas de ${PROF_MAX[$p]} nivel(es) de carpetas en $p/: $rel/" "More than ${PROF_MAX[$p]} folder level(s) in $p/: $rel/")"; hondas=1; }
+    done < <(find "$CORTEX/$p" -mindepth 1 -type d | sort)
+    # notes and agents: linked from some index and with a clean name
+    # notas y agentes: enlazados desde algún índice y con nombre limpio
     while IFS= read -r nota; do
       total_notas=$((total_notas+1)); rel="${nota#"$CORTEX"/}"
-      [[ -n ${ENLAZADO["$(realpath -m "$nota")"]+x} ]] || { av "$(t "Nota sin entrada en ningun indice: $rel" "Note with no entry in any index: $rel")"; sueltas=1; }
-      [[ "${rel#topics/}" =~ [[:space:]A-Z] ]] && nombres=$((nombres+1))
-    done < <(find "$CORTEX/topics" -type f -name '*.md' ! -name INDEX.md | sort)
-  fi
-  (( nombres )) && av "$(t "$nombres nota(s) con espacios o mayusculas en el nombre (mejor minusculas-con-guiones)" "$nombres note(s) with spaces or capitals in the name (better lowercase-with-hyphens)")"
-  (( sueltas + sin_idx + hondas + nombres )) || ok "$(t "$total_notas nota(s): todas indexadas y bien organizadas" "$total_notas note(s): all indexed and well organized")"
+      [[ -n ${ENLAZADO["$(realpath -m "$nota")"]+x} ]] || { av "$(t "Fichero sin entrada en ningun indice: $rel" "File with no entry in any index: $rel")"; sueltas=1; }
+      [[ "${rel#"$p"/}" =~ [[:space:]A-Z] ]] && nombres=$((nombres+1))
+    done < <(find "$CORTEX/$p" -type f -name '*.md' ! -name INDEX.md ! -path "$CORTEX/projects/ARCHIVED.md" | sort)
+    # a part with content needs its INDEX.md linked from the root index
+    # una parte con contenido necesita su INDEX.md enlazado desde el índice raíz
+    if [[ $p != topics && -n "$(find "$CORTEX/$p" -mindepth 1 ! -name .gitkeep -print -quit)" ]]; then
+      if [[ ! -f $CORTEX/$p/INDEX.md ]]; then er "$(t "Falta $p/INDEX.md" "Missing $p/INDEX.md")"; sin_idx=1
+      elif [[ -z ${ENLAZADO["$(realpath -m "$CORTEX/$p/INDEX.md")"]+x} ]]; then av "$(t "$p/INDEX.md no esta enlazado desde INDEX.md" "$p/INDEX.md is not linked from INDEX.md")"; sin_idx=1; fi
+    fi
+  done
+  (( nombres )) && av "$(t "$nombres fichero(s) con espacios o mayusculas en el nombre (mejor minusculas-con-guiones)" "$nombres file(s) with spaces or capitals in the name (better lowercase-with-hyphens)")"
+  (( sueltas + sin_idx + hondas + nombres )) || ok "$(t "$total_notas fichero(s): todos indexados y bien organizados" "$total_notas file(s): all indexed and well organized")"
 
+  # note header: --- / updated / status / ---
   # cabecera de las notas: --- / updated / status / ---
-  sin_cab=0; obsoletas=0; malas=0
-  if [[ -d $CORTEX/topics ]]; then
-    while IFS= read -r nota; do
-      rel="${nota#"$CORTEX"/}"
-      cab="$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1{print}' "$nota")"
-      est="$(sed -n 's/^status:[[:space:]]*//p' <<<"$cab" | tr -d '[:space:]')"
-      if [[ -z $cab || -z $est ]] || ! grep -q '^updated:' <<<"$cab"; then
-        av "$(t "Nota sin cabecera (updated/status): $rel" "Note without header (updated/status): $rel")"; sin_cab=1
-      else
-        case "$est" in
-          verified|pending) ;;
-          obsolete) av "$(t "Nota marcada como obsoleta (¿borrarla?): $rel" "Note marked obsolete (delete it?): $rel")"; obsoletas=1 ;;
-          *) av "$(t "status no valido en $rel: $est (verified, pending u obsolete)" "Invalid status in $rel: $est (verified, pending or obsolete)")"; malas=1 ;;
-        esac
-      fi
-    done < <(find "$CORTEX/topics" -type f -name '*.md' ! -name INDEX.md | sort)
-  fi
-  (( total_notas == 0 )) || (( sin_cab + obsoletas + malas )) || ok "$(t "Todas las notas tienen cabecera y ninguna esta obsoleta" "Every note has a header and none is obsolete")"
+  sin_cab=0; obsoletas=0; malas=0; n_cab=0
+  while IFS= read -r nota; do
+    [[ -z $nota ]] && continue
+    n_cab=$((n_cab+1)); rel="${nota#"$CORTEX"/}"
+    cab="$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1{print}' "$nota")"
+    est="$(sed -n 's/^status:[[:space:]]*//p' <<<"$cab" | tr -d '[:space:]"'"'"'')"
+    if [[ -z $cab || -z $est ]] || ! grep -q '^updated:' <<<"$cab"; then
+      av "$(t "Nota sin cabecera (updated/status): $rel" "Note without header (updated/status): $rel")"; sin_cab=1
+    else
+      case "$est" in
+        verified|pending) ;;
+        obsolete) av "$(t "Nota marcada como obsoleta (¿borrarla?): $rel" "Note marked obsolete (delete it?): $rel")"; obsoletas=1 ;;
+        *) av "$(t "status no valido en $rel: $est (verified, pending u obsolete)" "Invalid status in $rel: $est (verified, pending or obsolete)")"; malas=1 ;;
+      esac
+    fi
+  done < <(notas_de topics projects)
+  (( n_cab == 0 )) || (( sin_cab + obsoletas + malas )) || ok "$(t "Todas las notas tienen cabecera y ninguna esta obsoleta" "Every note has a header and none is obsolete")"
 
-  # lo que se carga en cada sesion. Calibrado con /context de Claude Code
+  # projects: status (active | archived) must match the index that lists it
+  # proyectos: el status (active | archived) debe coincidir con el índice que lo lista
+  if [[ -d $CORTEX/projects ]]; then
+    while IFS= read -r pi; do
+      rel="${pi#"$CORTEX"/}"
+      cab="$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1{print}' "$pi")"
+      est="$(sed -n 's/^status:[[:space:]]*//p' <<<"$cab" | tr -d '[:space:]"'"'"'')"
+      lista="${ENLAZADO["$(realpath -m "$pi")"]:-}"
+      case "$est" in
+        active)   [[ $lista == projects/ARCHIVED.md ]] && av "$(t "$rel: status active pero esta en projects/ARCHIVED.md" "$rel: status active but it is in projects/ARCHIVED.md")" ;;
+        archived) [[ $lista == projects/INDEX.md ]] && av "$(t "$rel: status archived pero esta en projects/INDEX.md (muevelo a ARCHIVED.md)" "$rel: status archived but it is in projects/INDEX.md (move it to ARCHIVED.md)")" ;;
+        "")       av "$(t "$rel: sin cabecera con status (active o archived)" "$rel: no header with status (active or archived)")" ;;
+        *)        av "$(t "$rel: status no valido: $est (active o archived)" "$rel: invalid status: $est (active or archived)")" ;;
+      esac
+    done < <(find "$CORTEX/projects" -mindepth 2 -maxdepth 2 -type f -name INDEX.md | sort)
+  fi
+
+  # "Related topics:" / "Related projects:" lines: cortex-relative paths, comma
+  # separated. A broken one is typical after sharing a topic or project.
+  # Líneas "Related topics:" / "Related projects:": rutas relativas al cortex,
+  # separadas por comas. Una rota es típica al compartir un topic o proyecto.
+  refs_rotas=0
+  while IFS= read -r f; do
+    [[ -z $f ]] && continue
+    while IFS= read -r ref; do
+      ref="${ref//\`/}"; ref="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"$ref")"
+      [[ -z $ref ]] && continue
+      [[ -e $CORTEX/${ref%/} ]] && continue
+      av "$(t "Referencia rota en ${f#"$CORTEX"/}: $ref (/ia-cortex repair)" "Broken reference in ${f#"$CORTEX"/}: $ref (/ia-cortex repair)")"; refs_rotas=1
+    done < <(sed -n 's/^Related \(topics\|projects\):[[:space:]]*//p' "$f" | tr ',' '\n')
+  done < <(for p in topics projects; do [[ -d $CORTEX/$p ]] && find "$CORTEX/$p" -type f -name '*.md'; done | sort)
+  (( refs_rotas )) || ok "$(t "Referencias Related correctas" "Related references OK")"
+
+  # agents: valid YAML header (agents.sh check), else the AI may not load them
+  # agentes: cabecera YAML válida (agents.sh check); si no, la IA puede no cargarlos
+  if [[ -d $CORTEX/agents ]]; then
+    mapfile -t AGENTES < <( { find "$CORTEX/agents" -type f -name '*.md' ! -name INDEX.md
+                              [[ -d $CORTEX/projects ]] && find "$CORTEX/projects" -path '*/agents/*.md' -type f; } | sort)
+    AG="$(dirname "${BASH_SOURCE[0]}")/agents.sh"; [[ -f $AG ]] || AG="$CORTEX/scripts/agents.sh"
+    if (( ${#AGENTES[@]} )); then
+      if [[ ! -f $AG ]]; then
+        av "$(t "Falta scripts/agents.sh: no se pueden revisar los agentes (vuelve a ejecutar el instalador)" "scripts/agents.sh missing: agents cannot be checked (run the installer again)")"
+      elif salida="$(bash "$AG" --lang "$IDIOMA" check "${AGENTES[@]}" 2>&1)"; then
+        ok "$(t "${#AGENTES[@]} agente(s) con cabecera YAML valida" "${#AGENTES[@]} agent(s) with a valid YAML header")"
+      else
+        while IFS= read -r l; do
+          l="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$l")"
+          [[ $l == "    "* ]] && er "$(t "Agente: " "Agent: ")${l#    }"
+        done <<<"$salida"
+      fi
+    fi
+  fi
+  # generated agents in the global folders whose source no longer exists
+  # agentes generados en las carpetas globales cuyo origen ya no existe
+  for d in "$CLAUDE_DIR/agents" "$OPENCODE_DIR/agents"; do
+    [[ -d $d ]] || continue
+    while IFS= read -r f; do
+      orig="$(sed -n 's/^<!-- ia-cortex:agent v[^ ]* (generated from \([^ ]*\) by ia-cortex.*/\1/p' "$f" | head -1)"
+      [[ -z $orig ]] && continue
+      [[ $orig == /* ]] || orig="$CORTEX/$orig"
+      [[ -f $orig ]] || av "$(t "$f se genero desde $orig, que ya no existe (scripts/agents.sh rm ... --global)" "$f was generated from $orig, which no longer exists (scripts/agents.sh rm ... --global)")"
+    done < <(grep -l '^<!-- ia-cortex:agent v' "$d"/*.md 2>/dev/null)
+  done
+
+  # what is loaded in every session. Calibrated with Claude Code's /context
+  # (v2.0.0: INSTRUCTIONS.md 466, MY-RULES.md 17, INDEX.md 16 tokens): Claude does
+  # not count <!-- --> comments, adds ~10 tokens per file, and English is
+  # ~2.87 characters/token; Spanish ~2.19 (v1: 1645 bytes -> 760 tokens).
+  # lo que se carga en cada sesión. Calibrado con /context de Claude Code
   # (v2.0.0: INSTRUCTIONS.md 466, MY-RULES.md 17, INDEX.md 16 tokens): Claude no
-  # cuenta los comentarios <!-- -->, suma ~10 tokens por fichero, e ingles
+  # cuenta los comentarios <!-- -->, suma ~10 tokens por fichero, e inglés
   # ~2,87 caracteres/token; castellano ~2,19 (v1: 1645 bytes -> 760 tokens).
   ratio_contenido=219; [[ ${CL:-en} == en ]] && ratio_contenido=287
   tok=0
@@ -285,6 +391,17 @@ if [[ $CARPETA_OK == si ]]; then
       av "$(t "Sin remoto: no hay copia fuera de este equipo" "No remote: no copy outside this machine")"
     elif ! g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
       av "$(t "La rama no tiene upstream configurado (git push -u origin main)" "The branch has no upstream (git push -u origin main)")"
+      # without upstream, compare with origin/<branch>; if it does not exist, nothing is pushed
+      # sin upstream, se compara con origin/<rama>; si no existe, no hay nada subido
+      rama="$(g symbolic-ref --short HEAD 2>/dev/null || true)"
+      if g rev-parse -q --verify HEAD >/dev/null; then
+        if [[ -n $rama ]] && g rev-parse -q --verify "refs/remotes/origin/$rama" >/dev/null; then
+          delante=$(g rev-list --count "origin/$rama..HEAD")
+        else
+          delante=$(g rev-list --count HEAD)
+        fi
+        (( delante == 0 )) || av "$(t "$delante commit(s) sin subir: se perderian si borras esta carpeta (scripts/sync.sh)" "$delante commit(s) not pushed: they would be lost if you delete this folder (scripts/sync.sh)")"
+      fi
     else
       read -r detras delante < <(g rev-list --left-right --count '@{u}...HEAD')
       (( delante == 0 )) && ok "$(t "Todo subido a $(g remote get-url origin)" "Everything pushed to $(g remote get-url origin)")" \
@@ -304,6 +421,8 @@ if [[ $CARPETA_OK == si ]]; then
       av "$(t "Hay un hook pre-push que no es de ia-cortex: no revisa secretos del cortex" "There is a pre-push hook that is not from ia-cortex: cortex secrets are not checked")"
     elif [[ ! -x $hook ]]; then
       er "$(t "El hook pre-push no es ejecutable (chmod +x $hook)" "The pre-push hook is not executable (chmod +x $hook)")"
+    elif ! grep -q '^# hook-version: 2' "$hook"; then
+      av "$(t "El hook pre-push es de una version anterior (vuelve a ejecutar el instalador y responde si a git)" "The pre-push hook is from an older version (run the installer again and answer yes to git)")"
     else
       ok "$(t "Hook pre-push de secretos activo" "Secrets pre-push hook active")"
     fi
@@ -321,7 +440,7 @@ if [[ $CARPETA_OK == si ]]; then
   fi
 fi
 
-# --- tamano ----------------------------------------------------------------------------
+# --- size / tamaño ----------------------------------------------------------------
 if [[ $CARPETA_OK == si && -d $CORTEX/backup-configs ]]; then
   sec "Backups"
   copias=$(find "$CORTEX/backup-configs" -mindepth 2 -maxdepth 2 -type d | wc -l)
@@ -336,7 +455,7 @@ if [[ $CARPETA_OK == si && -d $CORTEX/backup-configs ]]; then
   fi
 fi
 
-# --- resumen ---------------------------------------------------------------------------
+# --- summary / resumen ------------------------------------------------------------
 echo
 printf "\e[1m$(t 'Resumen:' 'Summary:')\e[0m $(t '%d bien, %d aviso(s), %d error(es)' '%d ok, %d warning(s), %d error(s)')\n" "$N_OK" "$N_AV" "$N_ER"
 (( N_ER == 0 ))

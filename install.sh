@@ -5,17 +5,25 @@
 # See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  install.sh
+#  Creates (or updates) ia-cortex: a shared Markdown memory for
+#  Claude Code and OpenCode, with backups of each AI's config.
 #  Crea (o actualiza) ia-cortex: una memoria compartida en Markdown para
-#  Claude Code y OpenCode, con copias de la configuracion de cada IA.
+#  Claude Code y OpenCode, con copias de la configuración de cada IA.
 #
-#  - Se puede ejecutar varias veces: no pisa notas existentes y actualiza
+#  - Can be run several times: it never overwrites existing notes and it
+#    updates the references if you change the path.
+#    Se puede ejecutar varias veces: no pisa notas existentes y actualiza
 #    las referencias si cambias la ruta.
-#  - No usa sudo y solo toca ficheros de tu usuario.
-#  - Antes de cambiar nada te ensena el plan y espera tu OK.
+#  - No sudo: it only touches files in your user account.
+#    No usa sudo y solo toca ficheros de tu usuario.
+#  - Before changing anything it shows you the plan and waits for your OK.
+#    Antes de cambiar nada te enseña el plan y espera tu OK.
 # =============================================================================
 set -euo pipefail
 
-# --- idioma de los mensajes: --lang es|en, o el idioma del sistema ($LANG) -------
+# --- message language / idioma de los mensajes ------------------------------------
+# --lang es|en, or the system language ($LANG)
+# --lang es|en, o el idioma del sistema ($LANG)
 IDIOMA=en
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
 case "${1:-}" in
@@ -28,7 +36,7 @@ for a in "$@"; do [[ $a == --dry-run ]] && DRY_RUN=si; done
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 siono() { if [[ $1 == si ]]; then t si yes; else printf no; fi; }
 
-VERSION="2.0.2"
+VERSION="3.0.0"
 RUTA_DEFECTO="$HOME/ia-cortex"
 CONF_DIR="$HOME/.config/ia-cortex"
 CONF_FILE="$CONF_DIR/config"
@@ -43,13 +51,13 @@ OPENCODE_JSONC="$OPENCODE_DIR/opencode.jsonc"
 MARCA_INI="<!-- ia-cortex:inicio -->"
 MARCA_FIN="<!-- ia-cortex:fin -->"
 
-# --- utilidades ---------------------------------------------------------------
+# --- utilities / utilidades -------------------------------------------------------
 c_ok()   { printf '\e[32m%s\e[0m\n' "$*"; }
 c_info() { printf '\e[36m%s\e[0m\n' "$*"; }
 c_warn() { printf '\e[33m%s\e[0m\n' "$*"; }
 c_err()  { printf '\e[31m%s\e[0m\n' "$*" >&2; }
 
-preguntar_sn() {   # preguntar_sn "texto" [S|N]  -> 0 = si
+preguntar_sn() {   # preguntar_sn "text/texto" [S|N]  -> 0 = yes/sí
   local def="${2:-N}" r
   local op="[s/N]"; [[ $def == S ]] && op="[S/n]"
   [[ $IDIOMA == en ]] && op="${op//s/y}"
@@ -58,7 +66,7 @@ preguntar_sn() {   # preguntar_sn "texto" [S|N]  -> 0 = si
   [[ $r =~ ^[sSyY]$ ]]
 }
 
-validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta roto
+validar_marcadores() {   # 0 = no block / sin bloque, 1 = valid block / bloque correcto, exits if broken / sale si está roto
   local f="$1" ni nf li lf
   ni=$(grep -cxF "$MARCA_INI" "$f" || true)
   nf=$(grep -cxF "$MARCA_FIN" "$f" || true)
@@ -74,7 +82,7 @@ validar_marcadores() {   # 0 = sin bloque, 1 = bloque correcto, sale si esta rot
   exit 1
 }
 
-# --- 0. aviso inicial -------------------------------------------------------------
+# --- 0. initial notice / aviso inicial --------------------------------------------
 if [[ $IDIOMA == es ]]; then cat <<'EOF'
 ==============================================================================
  ia-cortex: memoria compartida para tus IAs (Claude Code, OpenCode)
@@ -111,7 +119,7 @@ else cat <<'EOF'
 EOF
 fi
 
-# --- 1. ruta ----------------------------------------------------------------------
+# --- 1. path / ruta ---------------------------------------------------------------
 RUTA_ANTERIOR=""
 [[ -f $CONF_FILE ]] && RUTA_ANTERIOR="$(sed -n 's/^CORTEX_DIR=//p' "$CONF_FILE")"
 DEF="${RUTA_ANTERIOR:-$RUTA_DEFECTO}"
@@ -123,20 +131,23 @@ CORTEX="${CORTEX%/}"
 if [[ $CORTEX == *\\* || $CORTEX == *$'\n'* ]]; then
   c_err "$(t "La ruta no puede contener '\\' ni saltos de linea." "The path cannot contain '\\' or line breaks.")"; exit 1
 fi
+# Claude needs spaces escaped with '\' in @imports
 # Claude necesita los espacios escapados con '\' en los @imports
 CORTEX_CLAUDE="${CORTEX// /\\ }"
 
-# --- 2. deteccion -----------------------------------------------------------------
+# --- 2. detection / detección -----------------------------------------------------
 HAY_CLAUDE=no;   { command -v claude   >/dev/null || [[ -d $CLAUDE_DIR   ]]; } && HAY_CLAUDE=si
 HAY_OPENCODE=no; { command -v opencode >/dev/null || [[ -d $OPENCODE_DIR ]]; } && HAY_OPENCODE=si
 HAY_JQ=no;       command -v jq >/dev/null && HAY_JQ=si
 
-# marcadores de Claude: se validan antes de ensenar el plan
+# Claude markers: validated before showing the plan
+# marcadores de Claude: se validan antes de enseñar el plan
 BLOQUE_EXISTE=0
 if [[ $HAY_CLAUDE == si && -f $CLAUDE_MD ]]; then
   validar_marcadores "$CLAUDE_MD" && BLOQUE_EXISTE=0 || BLOQUE_EXISTE=1
 fi
 
+# OpenCode: can opencode.json be edited safely?
 # OpenCode: ¿se puede editar opencode.json con seguridad?
 OC_EDITABLE=si; OC_MOTIVO=""
 if [[ $HAY_OPENCODE == si ]]; then
@@ -151,7 +162,8 @@ if [[ $HAY_OPENCODE == si ]]; then
   fi
 fi
 
-# nombres antiguos (v1 y versiones de prueba en castellano) -> nombres en ingles
+# old names (v1 and Spanish test versions) -> English names
+# nombres antiguos (v1 y versiones de prueba en castellano) -> nombres en inglés
 MIGRAR=()
 declare -A NUEVO_NOMBRE=( [INDICE.md]=INDEX.md [MIS-NORMAS.md]=MY-RULES.md [GUIA.md]=GUIDE.md [temas]=topics )
 if [[ -d $CORTEX ]]; then
@@ -165,17 +177,19 @@ if [[ -d $CORTEX ]]; then
   done
   [[ -e $CORTEX/INSTRUCCIONES.md ]] && MIGRAR+=(INSTRUCCIONES.md)
 fi
-# backups que una version anterior ya subio a git
+# backups that a previous version already pushed to git
+# backups que una versión anterior ya subió a git
 BK_YA_EN_GIT=0
 SYNC_PREVIO="$( { sed -n 's/^SYNC_BACKUPS=//p' "$CONF_FILE" 2>/dev/null || true; } | tail -1)"
 if [[ $SYNC_PREVIO != si && -d $CORTEX/.git ]] && command -v git >/dev/null; then
   BK_YA_EN_GIT=$(git -C "$CORTEX" ls-files backup-configs 2>/dev/null | wc -l)
 fi
 
-# version instalada y estado de INSTRUCTIONS.md
+# installed version and state of INSTRUCTIONS.md
+# versión instalada y estado de INSTRUCTIONS.md
 VER_INST=""
 [[ -f $CONF_FILE ]] && VER_INST="$(sed -n 's/^VERSION=//p' "$CONF_FILE" | tail -1)"
-INSTR_ESTADO=nuevo            # nuevo | gestionado | antiguo
+INSTR_ESTADO=nuevo            # nuevo (new) | gestionado (managed) | antiguo (old)
 if [[ -f $CORTEX/INSTRUCTIONS.md ]]; then
   if grep -q '^<!-- ia-cortex:instructions v' "$CORTEX/INSTRUCTIONS.md"; then
     INSTR_ESTADO=gestionado
@@ -220,7 +234,9 @@ fi
 echo "  Claude Code     : $(siono "$HAY_CLAUDE")"
 echo "  OpenCode        : $(siono "$HAY_OPENCODE")"
 echo
-echo "$(t "  1. Crear (si faltan) INDEX.md, MY-RULES.md, topics/, backup-configs/" "  1. Create (if missing) INDEX.md, MY-RULES.md, topics/, backup-configs/")"
+echo "$(t "  1. Crear (si faltan) INDEX.md, MY-RULES.md, topics/, projects/, agents/, backup-configs/" "  1. Create (if missing) INDEX.md, MY-RULES.md, topics/, projects/, agents/, backup-configs/")"
+[[ -d $CORTEX && ( ! -d $CORTEX/projects || ! -d $CORTEX/agents ) ]] && \
+echo "$(t "     (projects/ y agents/ se crean vacias; tus notas de topics/ no se tocan)" "     (projects/ and agents/ are created empty; your topics/ notes are not touched)")"
 echo "$(t "     y crear o actualizar GUIDE.md (reglas para escribir; solo se lee al escribir) y README.md" "     and create or update GUIDE.md (writing rules; read only when writing) and README.md")"
 case $INSTR_ESTADO in
   nuevo)      echo "$(t "     y crear INSTRUCTIONS.md (normas base de ia-cortex)" "     and create INSTRUCTIONS.md (ia-cortex base rules)")" ;;
@@ -249,21 +265,26 @@ if [[ $DRY_RUN == si ]]; then
 fi
 preguntar_sn "$(t "Seguir?" "Continue?")" N || { c_warn "$(t "Cancelado. No se ha cambiado nada." "Cancelled. Nothing was changed.")"; exit 0; }
 
-# --- copias de seguridad (comunes a instalar/desinstalar) ----------------------
-# BK = carpeta de backups. Cada ejecucion usa una carpeta de fecha unica (FECHA_BK).
-# Si un fichero esta igual que su ultima copia, esa copia se MUEVE a la fecha
+# --- backups / copias de seguridad (install + uninstall) --------------------------
+# BK = backups folder. Each run uses its own unique date folder (FECHA_BK).
+# If a file is the same as its last copy, that copy is MOVED to the new date
+# (never two identical copies in a row); if it has changed, it is copied.
+# If BK goes over BACKUP_MAX_MB, the oldest copies are deleted, but never the
+# last copy of each file. The biggest go first (same size: the oldest first).
+# BK = carpeta de backups. Cada ejecución usa una carpeta de fecha única (FECHA_BK).
+# Si un fichero está igual que su última copia, esa copia se MUEVE a la fecha
 # nueva (no hay dos copias seguidas iguales); si ha cambiado, se copia.
-# Si BK supera BACKUP_MAX_MB, se borran las copias mas antiguas, pero nunca la
-# ultima copia de cada fichero. Se borra primero lo que mas ocupa (a igual
-# tamano, lo mas antiguo).
-preparar_backups() {   # preparar_backups <carpeta>
+# Si BK supera BACKUP_MAX_MB, se borran las copias más antiguas, pero nunca la
+# última copia de cada fichero. Se borra primero lo que más ocupa (a igual
+# tamaño, lo más antiguo).
+preparar_backups() {   # preparar_backups <folder/carpeta>
   BK="$1"; FECHA_BK="$FECHA"; local n=2
   while compgen -G "$BK/*/$FECHA_BK" >/dev/null; do FECHA_BK="${FECHA}_$n"; n=$((n+1)); done
 }
-fechas_de() {   # fechas_de <ia>  -> carpetas de fecha, de la mas nueva a la mas antigua
+fechas_de() {   # fechas_de <ai/ia>  -> date folders, newest first / carpetas de fecha, de la más nueva a la más antigua
   [[ -d $BK/$1 ]] && find "$BK/$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r
 }
-ultima_copia() {   # ultima_copia <ia> <nombre> -> ruta de la copia mas reciente
+ultima_copia() {   # ultima_copia <ai/ia> <name/nombre> -> path of the latest copy / ruta de la copia más reciente
   local f
   while IFS= read -r f; do
     [[ -e $BK/$1/$f/$2 ]] && { echo "$BK/$1/$f/$2"; return 0; }
@@ -275,11 +296,13 @@ iguales() {
   elif [[ -d $1 && -d $2 ]]; then diff -rq "$1" "$2" >/dev/null 2>&1
   else return 1; fi
 }
-# Lo que nunca se copia: cache de skills de la cuenta de Claude (se regenera sola)
+# Never copied: Claude account skills cache (it regenerates itself)
+# Lo que nunca se copia: caché de skills de la cuenta de Claude (se regenera sola)
 EXCLUIR_BACKUP=("claude:skills/synced")
-backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en $BK/<ia>/$FECHA_BK/
+backup_item() {   # backup_item <ai/ia> <source/origen> [subfolder/subcarpeta]  -> copy in / copia en $BK/<ia>/$FECHA_BK/
   local ia="$1" src="$2" sub="${3:-}" nombre destdir prev ex tmpb=""
   [[ -e $src ]] || return 0
+  # if something inside this folder is excluded, it is copied first without it
   # si hay algo excluido dentro de esta carpeta, se copia primero sin ello
   for ex in "${EXCLUIR_BACKUP[@]}"; do
     if [[ ${ex%%:*} == "$ia" && ${ex#*:} == "$(basename "$src")/"* && -e $src/${ex#*:*/} ]]; then
@@ -304,7 +327,7 @@ backup_item() {   # backup_item <ia> <origen> [subcarpeta]  -> deja la copia en 
   [[ -n $tmpb ]] && rm -rf -- "$tmpb"
   return 0
 }
-podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
+podar_backups() {   # deletes old copies if BK goes over BACKUP_MAX_MB / borra copias antiguas si BK supera BACKUP_MAX_MB
   local max_kb=$(( ${BACKUP_MAX_MB:-50} * 1024 )) fecha ia item f2 hay_nueva borradas=0
   [[ -d $BK ]] || return 0
   (( $(du -sk "$BK" | cut -f1) <= max_kb )) && return 0
@@ -315,7 +338,7 @@ podar_backups() {   # borra copias antiguas si BK supera BACKUP_MAX_MB
     while IFS= read -r f2; do
       [[ $f2 > $fecha && -e $BK/$ia/$f2/$item ]] && { hay_nueva=si; break; }
     done < <(fechas_de "$ia")
-    [[ $hay_nueva == si ]] || continue          # es la ultima copia: no se borra
+    [[ $hay_nueva == si ]] || continue          # last copy: not deleted / es la última copia: no se borra
     rm -rf -- "${BK:?}/$ia/$fecha/$item"; borradas=$((borradas+1))
     find "$BK/$ia" -mindepth 1 -type d -empty -delete 2>/dev/null || true
   done < <(for d in "$BK"/*/; do
@@ -337,12 +360,12 @@ BACKUP_MAX_MB="$( { sed -n 's/^BACKUP_MAX_MB=//p' "$CONF_FILE" 2>/dev/null || tr
 mkdir -p "$CORTEX/backup-configs"
 preparar_backups "$CORTEX/backup-configs"
 
-# --- migracion de nombres antiguos -----------------------------------------------
+# --- migration of old names / migración de nombres antiguos -----------------------
 if (( ${#MIGRAR[@]} )); then
   echo
   c_info "$(t "Migrando nombres antiguos a ingles..." "Migrating old names to English...")"
   ES_GIT=no; [[ -d $CORTEX/.git ]] && command -v git >/dev/null && ES_GIT=si
-  mover() {   # mover <origen> <destino> (git mv si esta en git)
+  mover() {   # mover <source/origen> <dest/destino> (git mv if in git / si está en git)
     if [[ $ES_GIT == si ]] && git -C "$CORTEX" ls-files --error-unmatch -- "$1" >/dev/null 2>&1; then
       git -C "$CORTEX" mv -- "$1" "$2"
     else
@@ -360,14 +383,16 @@ if (( ${#MIGRAR[@]} )); then
       mover "$v" "${NUEVO_NOMBRE[$v]}"; echo "$(t "    $v -> ${NUEVO_NOMBRE[$v]}" "    $v -> ${NUEVO_NOMBRE[$v]}")"
     fi
   done
-  # indices de cada area
+  # indexes of each area
+  # índices de cada área
   if [[ -d $CORTEX/topics ]]; then
     while IFS= read -r f; do
       d="$(dirname "${f#"$CORTEX"/}")"
       [[ -e $CORTEX/$d/INDEX.md ]] || { mover "$d/INDICE.md" "$d/INDEX.md"; echo "$(t "    $d/INDICE.md -> $d/INDEX.md" "    $d/INDICE.md -> $d/INDEX.md")"; }
     done < <(find "$CORTEX/topics" -type f -name INDICE.md | sort)
   fi
-  # enlaces de los indices y cabeceras de las notas
+  # index links and note headers
+  # enlaces de los índices y cabeceras de las notas
   TMP="$(mktemp)"
   while IFS= read -r f; do
     sed -e 's#](temas/#](topics/#g' -e 's#INDICE\.md)#INDEX.md)#g' "$f" > "$TMP"
@@ -387,14 +412,22 @@ if (( ${#MIGRAR[@]} )); then
   c_ok "$(t "Migracion hecha" "Migration done")"
 fi
 
-# --- 4. estructura ----------------------------------------------------------------
-mkdir -p "$CORTEX/topics" "$CORTEX/backup-configs" "$CORTEX/scripts"
-touch "$CORTEX/topics/.gitkeep"
+# --- 4. structure / estructura ----------------------------------------------------
+# topics/ (general knowledge), projects/ (one project only), agents/ (catalog).
+# Coming from 2.x, projects/ and agents/ are simply created empty.
+# topics/ (conocimiento general), projects/ (solo un proyecto), agents/ (catálogo).
+# Desde la 2.x, projects/ y agents/ simplemente se crean vacías.
+for p in topics projects agents; do
+  [[ -d $CORTEX/$p ]] || { mkdir -p "$CORTEX/$p"; [[ $p == topics ]] || c_ok "$(t "Creada la carpeta $p/" "Created folder $p/")"; }
+  touch "$CORTEX/$p/.gitkeep"
+done
+mkdir -p "$CORTEX/backup-configs" "$CORTEX/scripts"
 
-# copia de los scripts (desde la carpeta donde esta este instalador)
+# copy of the scripts (from the folder this installer is in)
+# copia de los scripts (desde la carpeta donde está este instalador)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ $SCRIPT_DIR != "$CORTEX/scripts" ]]; then
-  for s in install.sh uninstall.sh check.sh sync.sh ia-cortex.md; do
+  for s in install.sh uninstall.sh check.sh sync.sh update.sh agents.sh scan.sh manual.sh ia-cortex.md; do
     if [[ -f $SCRIPT_DIR/$s ]]; then
       cp -f "$SCRIPT_DIR/$s" "$CORTEX/scripts/$s"
       [[ $s == *.sh ]] && chmod +x "$CORTEX/scripts/$s"
@@ -403,9 +436,21 @@ if [[ $SCRIPT_DIR != "$CORTEX/scripts" ]]; then
       c_warn "$(t "No encuentro $s junto al instalador (no se copia)" "$s not found next to the installer (not copied)")"
     fi
   done
+  # folders owned by ia-cortex: replaced as a whole with each version
+  # carpetas de ia-cortex: se sustituyen enteras con cada versión
+  for d in flows agent-templates docs; do
+    if [[ -d $SCRIPT_DIR/$d ]]; then
+      rm -rf -- "${CORTEX:?}/scripts/$d"
+      cp -r "$SCRIPT_DIR/$d" "$CORTEX/scripts/$d"
+      c_ok "$(t "Copiado scripts/$d/" "Copied scripts/$d/")"
+    else
+      c_warn "$(t "No encuentro $d/ junto al instalador (no se copia)" "$d/ not found next to the installer (not copied)")"
+    fi
+  done
 fi
 
-# idioma del contenido que escribe la IA (notas, indices, MY-RULES.md)
+# language of the content the AI writes (notes, indexes, MY-RULES.md)
+# idioma del contenido que escribe la IA (notas, índices, MY-RULES.md)
 CONTENT_LANG="$( { sed -n 's/^CONTENT_LANG=//p' "$CONF_FILE" 2>/dev/null || true; } | tail -1)"
 CONTENT_LANG="${CONTENT_LANG:-en}"
 case "$CONTENT_LANG" in
@@ -413,7 +458,7 @@ case "$CONTENT_LANG" in
   *)  LANG_NOMBRE="$CONTENT_LANG" ;;
 esac
 
-generar_instrucciones() {   # LOADED IN EVERY SESSION: keep it short
+generar_instrucciones() {   # LOADED IN EVERY SESSION: keep it short / SE CARGA EN CADA SESIÓN: que sea corto
 cat <<EOF
 <!-- ia-cortex:instructions v$VERSION (do not edit: updated with each version; your rules go in MY-RULES.md) -->
 # ia-cortex: shared memory
@@ -421,10 +466,11 @@ cat <<EOF
 Cortex path: $CORTEX
 Content language: $LANG_NOMBRE
 
-- The cortex is the source of truth. Look things up: INDEX.md (already loaded)
-  -> the area's INDEX.md -> the note. Open only what the task needs; if unclear,
-  search topics/ by keyword. Check it before asking me something that may
-  already be written down.
+- The cortex is the source of truth. Three parts: topics/ (general knowledge),
+  projects/<name>/ (only for one project) and agents/ (agent catalog).
+  Look things up: INDEX.md (already loaded) -> the next INDEX.md -> the note.
+  Open only what the task needs; if unclear, search by keyword. Check it
+  before asking me something that may already be written down.
 - Your own memory: only for this session or project; if something is useful in
   general, offer to move it to the cortex. If a fact does not come from the
   cortex, say where it comes from.
@@ -435,15 +481,16 @@ Content language: $LANG_NOMBRE
 - Write everything you store in the cortex (notes, index lines, MY-RULES.md) in
   the content language above, even if I talk to you in another language.
   Always reply to me in my own language.
-- When a task taught us something lasting, offer to store it.
-- If I ask to view or manage topics or rules (with or without /ia-cortex),
-  read scripts/ia-cortex.md and follow it.
+- When a task taught us something lasting, offer to store it. Classify each
+  fact: useful outside this project? yes -> topics/, no -> projects/<name>/.
+- If I ask to view or manage topics, projects, agents or rules (with or
+  without /ia-cortex), read scripts/ia-cortex.md and follow it.
 - Never store passwords, tokens or keys. Nothing is written without showing me
   the change and getting my OK. Push only with my OK.
 EOF
 }
 
-generar_guia() {   # READ ONLY WHEN WRITING: details go here
+generar_guia() {   # READ ONLY WHEN WRITING: details go here / SOLO SE LEE AL ESCRIBIR: aquí van los detalles
 cat <<EOF
 <!-- ia-cortex:guide v$VERSION (do not edit: updated with each version; your rules go in MY-RULES.md) -->
 # ia-cortex: guide for writing to the cortex
@@ -480,6 +527,44 @@ cat <<EOF
   verified = facts I gave you or that were checked; pending = some things are
   unconfirmed; obsolete = no longer valid: do not use it and offer to delete it.
 
+## Topic or project
+- Classify each fact, not the whole session. Ask: "would it help outside this
+  project?" Yes -> topics/. No -> projects/<name>/ (patches, decisions,
+  problems solved there). Propose everything together, one line per fact with
+  its destination; I confirm or move. If in doubt, ask.
+- Each fact lives in one place: link, do not copy. The project's INDEX.md has
+    Related topics: topics/erp/INDEX.md, topics/homelab/nas.md
+  and each of those topics has
+    Related projects: projects/erp-clock-in/
+  (paths relative to the cortex, comma separated; read them only if needed).
+  Keep both sides in step when adding or removing one.
+- Move a fact from a project to topics/ only if it is clearly general, and
+  with my OK.
+
+## Projects
+- projects/INDEX.md: one line per active project (link it from INDEX.md with
+  the first project). Each project is a folder projects/<name>/ whose INDEX.md
+  starts with
+    ---
+    updated: YYYY-MM-DD
+    status: active | archived
+    ---
+  then: what it is (1-2 lines), path of its code, type, production (what not
+  to touch, how it is deployed), stack and how to test, its own rules, team
+  (agents, model and effort), Related topics, and one line per note.
+- Project notes follow the same rules as topics (header, names, indexes),
+  with at most 2 folder levels inside the project.
+- Archived: status archived and its line moves from projects/INDEX.md to
+  projects/ARCHIVED.md (not loaded: open it only if I ask). Unarchive is the
+  reverse. Never delete a project without my explicit OK.
+- New project: scripts/flows/init-project.md.
+
+## Agents
+- agents/INDEX.md: one line per agent (link it from INDEX.md with the first
+  one). One file per agent, made from a base template in
+  scripts/agent-templates/ (never edit those: updated with each version).
+  Details: scripts/flows/agents.md.
+
 ## Config backups
 - Before changing any config file, copy it to
   backup-configs/<program>/<YYYY-MM-DD_HHMMSS>/ keeping its original path
@@ -495,10 +580,12 @@ cat <<EOF
 EOF
 }
 
-# instalar_gestionado <fichero> <funcion> <marcador> : crea o actualiza un fichero
-# que ia-cortex controla (con copia previa si cambia)
-# instalar_gestionado <fichero> <funcion> <marcador> [primera linea de versiones
-# antiguas sin marcador, que tambien se consideran de ia-cortex]
+# instalar_gestionado <file> <function> <marker> [first line of old versions
+#   without a marker, also treated as ia-cortex's]: creates or updates a file
+#   that ia-cortex controls (backing it up first if it changes)
+# instalar_gestionado <fichero> <función> <marcador> [primera línea de versiones
+#   antiguas sin marcador, que también se consideran de ia-cortex]: crea o
+#   actualiza un fichero que ia-cortex controla (con copia previa si cambia)
 instalar_gestionado() {
   local f="$1" gen="$2" marca="$3" antiguo="${4:-}" nombre tmp
   nombre="$(basename "$f")"; tmp="$(mktemp)"; "$gen" > "$tmp"
@@ -570,9 +657,12 @@ Shared Markdown memory for Claude Code and OpenCode (version $VERSION).
 - GUIDE.md: detailed rules for writing (read only when writing; updated with each version).
 - MY-RULES.md: your own rules about the cortex (never touched by ia-cortex).
 - INDEX.md: root index, one line per area (loaded every session).
-- topics/: notes, grouped in areas, each with its own INDEX.md.
+- topics/: general knowledge, grouped in areas, each with its own INDEX.md.
+- projects/: what only matters in one project, one folder per project.
+- agents/: your agent catalog (one file per agent).
 - backup-configs/: dated config backups.
-- scripts/: install.sh, uninstall.sh, check.sh, sync.sh and the /ia-cortex command.
+- scripts/: install.sh, uninstall.sh, check.sh, sync.sh, update.sh, agents.sh, scan.sh, manual.sh,
+  the /ia-cortex command, its flows, the agent templates and the manual.
 
 Full documentation: README of the ia-cortex repository.
 EOF
@@ -581,6 +671,7 @@ instalar_gestionado "$CORTEX/README.md" generar_readme readme "# ia-cortex"
 
 if [[ ! -f $CORTEX/.gitignore ]]; then
 cat > "$CORTEX/.gitignore" <<'EOF'
+# Just in case: never push credentials
 # Por si acaso: nunca subir credenciales
 .credentials.json
 .claude.json
@@ -591,7 +682,7 @@ auth.json
 EOF
 fi
 
-# --- 5. backups -------------------------------------------------------------------
+# --- 5. backups / copias de seguridad ---------------------------------------------
 if [[ $HAY_CLAUDE == si ]]; then
   c_info "$(t "Copia de Claude en backup-configs/claude/$FECHA_BK" "Backing up Claude in backup-configs/claude/$FECHA_BK")"
   for f in CLAUDE.md settings.json skills agents commands rules output-styles; do
@@ -606,17 +697,22 @@ if [[ $HAY_OPENCODE == si ]]; then
 fi
 podar_backups
 
-# --- 6. Claude: bloque con @imports -----------------------------------------------
+# --- 6. Claude: block with @imports / bloque con @imports -------------------------
 if [[ $HAY_CLAUDE == si ]]; then
   mkdir -p "$CLAUDE_DIR"
   touch "$CLAUDE_MD"
+  # block title in the content language (Spanish only if CONTENT_LANG=es)
+  # título del bloque en el idioma del contenido (castellano solo si CONTENT_LANG=es)
+  TITULO_BLOQUE="## Shared memory (ia-cortex)"
+  [[ $CONTENT_LANG == es ]] && TITULO_BLOQUE="## Memoria compartida (ia-cortex)"
   BLOQUE="$MARCA_INI
-## Memoria compartida (ia-cortex)
+$TITULO_BLOQUE
 @$CORTEX_CLAUDE/INSTRUCTIONS.md
 @$CORTEX_CLAUDE/MY-RULES.md
 @$CORTEX_CLAUDE/INDEX.md
 $MARCA_FIN"
   if (( BLOQUE_EXISTE == 1 )); then
+    # replace the existing block
     # sustituir el bloque existente
     TMP="$(mktemp)"
     INI="$MARCA_INI" FIN="$MARCA_FIN" BLOQUE="$BLOQUE" awk '
@@ -630,8 +726,10 @@ $MARCA_FIN"
     c_ok "$(t "Claude: bloque ia-cortex anadido al final de CLAUDE.md" "Claude: ia-cortex block added at the end of CLAUDE.md")"
   fi
 
+  # old .bak rule (backups now go to the cortex)
+  # only .bak lines that do NOT mention ia-cortex; exactly those are deleted
   # norma antigua de .bak (ahora las copias van al cortex)
-  # solo las lineas con .bak que NO mencionan ia-cortex; se borran exactamente esas
+  # solo las líneas con .bak que NO mencionan ia-cortex; se borran exactamente esas
   LINEAS_BAK="$(grep -n '\.bak' "$CLAUDE_MD" | grep -v 'ia-cortex' || true)"
   if [[ -n $LINEAS_BAK ]]; then
     echo
@@ -648,8 +746,9 @@ $MARCA_FIN"
   fi
 fi
 
-# --- 6b. comando /ia-cortex -------------------------------------------------------
-# (la configuracion anterior ya esta copiada en backup-configs: commands/ incluido)
+# --- 6b. /ia-cortex command / comando /ia-cortex ----------------------------------
+# (the previous config is already backed up in backup-configs, commands/ included)
+# (la configuración anterior ya está copiada en backup-configs: commands/ incluido)
 CMD_ORIGEN="$SCRIPT_DIR/ia-cortex.md"
 [[ -f $CMD_ORIGEN ]] || CMD_ORIGEN="$CORTEX/scripts/ia-cortex.md"
 if [[ -f $CMD_ORIGEN ]]; then
@@ -694,9 +793,9 @@ if [[ $HAY_OPENCODE == si ]]; then
   fi
 fi
 
-# --- 8. guardar configuracion -------------------------------------------------------
+# --- 8. save config / guardar configuración ---------------------------------------
 mkdir -p "$CONF_DIR"
-guardar_conf() {   # guardar_conf CLAVE valor  (sustituye o anade la linea)
+guardar_conf() {   # guardar_conf KEY/CLAVE value/valor  (replaces or adds the line / sustituye o añade la línea)
   local tmp; tmp="$(mktemp)"
   [[ -f $CONF_FILE ]] && grep -v "^$1=" "$CONF_FILE" > "$tmp" || true
   echo "$1=$2" >> "$tmp"
@@ -705,13 +804,20 @@ guardar_conf() {   # guardar_conf CLAVE valor  (sustituye o anade la linea)
 leer_conf() { [[ -f $CONF_FILE ]] && sed -n "s/^$1=//p" "$CONF_FILE" || true; }
 guardar_conf CORTEX_DIR "$CORTEX"
 guardar_conf VERSION "$VERSION"
+# default target of "/ia-cortex rules add" (my-rules | claude)
 # destino por defecto de "/ia-cortex rules add" (my-rules | claude)
 [[ -n "$(leer_conf RULES_TARGET)" ]] || guardar_conf RULES_TARGET my-rules
-# limite de tamano de backup-configs/ en MB
+# size limit of backup-configs/ in MB
+# límite de tamaño de backup-configs/ en MB
 [[ -n "$(leer_conf BACKUP_MAX_MB)" ]] || guardar_conf BACKUP_MAX_MB 50
+# language of the content the AI writes (en, es, ...)
 # idioma del contenido que escribe la IA (en, es, ...)
 [[ -n "$(leer_conf CONTENT_LANG)" ]] || guardar_conf CONTENT_LANG "$CONTENT_LANG"
+# official repo for "update" (only its vX.Y.Z tags are used)
+# repo oficial para "update" (solo se usan sus etiquetas vX.Y.Z)
+[[ -n "$(leer_conf REPO_URL)" ]] || guardar_conf REPO_URL "https://github.com/xoseng/ia-cortex.git"
 
+# pre-push hook: checks the commits about to be pushed for secrets
 # hook pre-push: revisa secretos en los commits que se van a subir
 instalar_hook() {
   local hook="$CORTEX/.git/hooks/pre-push"
@@ -721,20 +827,37 @@ instalar_hook() {
   fi
   cat > "$hook" <<'HOOK'
 #!/usr/bin/env bash
-# ia-cortex pre-push: revisa secretos en los commits que se van a subir.
+# ia-cortex pre-push: checks the commits about to be pushed for secrets.
+# If it is a false positive: git push --no-verify
+# Revisa secretos en los commits que se van a subir.
 # Si es un falso positivo: git push --no-verify
+# hook-version: 2
 set -u
 IDIOMA=en; case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 PATRONES='-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|(password|passwd|pwd|secret|token|api[_-]?key)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"']{6,}'
 fallo=0
 while read -r lref lsha rref rsha; do
-  [[ $lsha =~ ^0+$ ]] && continue                     # borrado de rama
+  [[ $lsha =~ ^0+$ ]] && continue                     # branch deletion / borrado de rama
   if [[ $rsha =~ ^0+$ ]]; then rango="$lsha"; else rango="$rsha..$lsha"; fi
+  # The remote commit may not exist here (e.g. after a forced push elsewhere):
+  # then the whole local history is checked instead of skipping the check.
+  # El commit remoto puede no existir aquí (p. ej. tras un push forzado desde
+  # otro equipo): entonces se revisa todo el historial local en vez de saltarlo.
+  if [[ $rango == *..* ]] && ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    echo "$(t "ia-cortex: el commit remoto ${rsha:0:7} no esta en este equipo: se revisa todo el historial." "ia-cortex: remote commit ${rsha:0:7} is not on this machine: checking the whole history.")" >&2
+    rango="$lsha"
+  fi
   if command -v gitleaks >/dev/null; then
     gitleaks git --no-banner --redact --log-opts="$rango" . || fallo=1
   else
-    if git log -p --no-color "$rango" | grep '^+' | grep -nEi -- "$PATRONES"; then fallo=1; fi
+    # If git log fails, the push is blocked: never let it through unchecked.
+    # Si git log falla, se bloquea el push: nunca se deja pasar sin revisar.
+    if ! cambios="$(git log -p --no-color "$rango" 2>&1)"; then
+      echo "$(t "ia-cortex: no se han podido leer los commits ($rango):" "ia-cortex: could not read the commits ($rango):")" >&2
+      echo "$cambios" >&2; fallo=1; continue
+    fi
+    if grep '^+' <<<"$cambios" | grep -nEi -- "$PATRONES"; then fallo=1; fi
   fi
 done
 if (( fallo )); then
@@ -765,11 +888,12 @@ if preguntar_sn "$(t "Usar git en el cortex (historial y sincronizacion)?" "Use 
     exit 1
   fi
   if [[ ! -d $CORTEX/.git ]]; then
-    git -C "$CORTEX" init -q && git -C "$CORTEX" symbolic-ref HEAD refs/heads/main   # vale para cualquier git
+    git -C "$CORTEX" init -q && git -C "$CORTEX" symbolic-ref HEAD refs/heads/main   # works with any git / vale para cualquier git
   fi
   instalar_hook
 
-  # backup-configs: se sube o no (por defecto no); la eleccion se guarda
+  # backup-configs: pushed or not (default: not); the choice is saved
+  # backup-configs: se sube o no (por defecto no); la elección se guarda
   SYNC_BACKUPS="$(leer_conf SYNC_BACKUPS)"
   if [[ -z $SYNC_BACKUPS ]]; then
     if preguntar_sn "$(t "Subir tambien backup-configs/ a git? (copias de configuracion)" "Also push backup-configs/ to git? (config backups)")" N; then

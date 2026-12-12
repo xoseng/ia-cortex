@@ -1,0 +1,14 @@
+# Copy this file to tests/personal-strings.txt and add your own words.
+# Copia este fichero a tests/personal-strings.txt y añade tus palabras.
+#
+# One word or text per line. Lines starting with # are ignored.
+# Una palabra o texto por línea. Las líneas que empiezan por # se ignoran.
+#
+# The tests fail if any of these appears in a published file.
+# Los tests fallan si alguna aparece en un fichero publicado.
+# tests/personal-strings.txt is in .gitignore: it is never pushed.
+# tests/personal-strings.txt está en .gitignore: nunca se sube.
+#
+# Examples / ejemplos:
+# my-company-name
+# /home/myuser/private

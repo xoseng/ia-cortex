@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  tests/run.sh: pruebas automaticas de ia-cortex / automated tests
+#  tests/run.sh: automated tests for ia-cortex
+#  tests/run.sh: pruebas automáticas de ia-cortex
 #
-#  Cada prueba usa un HOME temporal (mktemp -d): NUNCA toca tu configuracion
-#  real. Each test uses a temporary HOME: your real config is never touched.
+#  Each test uses a temporary HOME (mktemp -d): your real config is NEVER touched.
+#  Cada prueba usa un HOME temporal (mktemp -d): NUNCA toca tu configuración real.
 #
-#  Uso / usage:  tests/run.sh            (todas / all)
-#                tests/run.sh sync       (solo las que contienen "sync")
-#  Requisitos: bash, git, jq. Sale con codigo 1 si falla alguna prueba.
+#  Usage / uso:  tests/run.sh            (all / todas)
+#                tests/run.sh sync       (only those containing / solo las que contienen "sync")
+#  Requirements: bash, git, jq. Exits with code 1 if any test fails.
+#  Requisitos: bash, git, jq. Sale con código 1 si falla alguna prueba.
 # =============================================================================
 set -uo pipefail
 
@@ -25,6 +27,7 @@ limpio() { sed 's/\x1b\[[0-9;]*m//g'; }
 si()    { if eval "$2"; then PASAN=$((PASAN+1)); else FALLAN=$((FALLAN+1)); FALLOS+=("$PRUEBA: $1"); rojo "    ✗ $1"; fi; }
 igual() { if [[ "$2" == "$3" ]]; then PASAN=$((PASAN+1)); else FALLAN=$((FALLAN+1)); FALLOS+=("$PRUEBA: $1 (esperado '$3', obtenido '$2')"); rojo "    ✗ $1: esperado '$3', obtenido '$2'"; fi; }
 
+# clean environment: temporary HOME with Claude and OpenCode "installed"
 # entorno limpio: HOME temporal con Claude y OpenCode "instalados"
 entorno() {
   T="$(mktemp -d)"; export HOME="$T/home"
@@ -35,10 +38,16 @@ entorno() {
   git config --global init.defaultBranch main
   C="$T/cortex"
 }
-# instalar respondiendo con las lineas dadas (ruta incluida)
+# install answering with the given lines (path included)
+# instalar respondiendo con las líneas dadas (ruta incluida)
 inst()  { printf '%s\n' "$@" | bash "$RAIZ/install.sh" 2>&1 | limpio; }
 desi()  { printf '%s\n' "$@" | bash "$RAIZ/uninstall.sh" 2>&1 | limpio; }
 check() { bash "$RAIZ/check.sh" "$@" 2>&1 | limpio; }
+# check_tiene <regex>: like "check | grep -q" but reading the whole output
+# (grep -q closes the pipe early and, with pipefail, check would fail with SIGPIPE)
+# check_tiene <regex>: como "check | grep -q" pero leyendo toda la salida
+# (grep -q cierra la tubería antes y, con pipefail, check fallaría por SIGPIPE)
+check_tiene() { local o; o="$(check)"; grep -E -- "$1" <<<"$o" >/dev/null; }
 check_rc() { bash "$RAIZ/check.sh" "$@" >/dev/null 2>&1; echo $?; }
 nota()  { mkdir -p "$(dirname "$1")"; printf -- '---\nupdated: 2026-12-07\nstatus: verified\n---\n%s\n' "${2:-x}" > "$1"; }
 
@@ -47,18 +56,22 @@ prueba() { PRUEBA="$1"; [[ -z $FILTRO || $1 == *"$FILTRO"* ]] || return 1; echo 
 # =============================================================================
 if prueba "versiones"; then
   v_inst="$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$RAIZ/install.sh")"
-  for f in uninstall.sh check.sh sync.sh; do
+  for f in uninstall.sh check.sh sync.sh update.sh agents.sh scan.sh manual.sh; do
     igual "VERSION de $f" "$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$RAIZ/$f")" "$v_inst"
   done
   igual "version de ia-cortex.md" "$(sed -n 's/.*ia-cortex:comando v\([0-9.]*\).*/\1/p' "$RAIZ/ia-cortex.md")" "$v_inst"
   si "la ayuda del comando muestra la misma version" "grep -q \"ia-cortex v$v_inst \" '$RAIZ/ia-cortex.md'"
+  for f in "$RAIZ"/flows/*.md; do igual "version de flows/${f##*/}" "$(sed -n 's/.*ia-cortex:flow v\([0-9.]*\).*/\1/p' "$f")" "$v_inst"; done
+  for f in "$RAIZ"/agent-templates/*.md; do igual "version de agent-templates/${f##*/}" "$(sed -n 's/.*ia-cortex:agent-template v\([0-9.]*\).*/\1/p' "$f")" "$v_inst"; done
   igual "ayuda en los dos idiomas con esa version" "$(grep -c "^ia-cortex v$v_inst " "$RAIZ/ia-cortex.md")" 2
-  for f in install.sh uninstall.sh check.sh sync.sh tests/run.sh; do
+  for f in install.sh uninstall.sh check.sh sync.sh update.sh agents.sh scan.sh manual.sh tests/run.sh; do
     si "$f es ejecutable (./$f)" "[[ -x '$RAIZ/$f' ]]"
   done
 fi
 
 if prueba "cabecera yaml del comando"; then
+  # Header between the first two "---". An unquoted value cannot contain
+  # ": " (YAML reads it as another key and OpenCode/GitHub fail to parse it).
   # Cabecera entre los dos primeros "---". Un valor sin comillas no puede llevar
   # ": " (YAML lo toma como otra clave y OpenCode/GitHub fallan al leerlo).
   cab="$(awk 'NR==1 && $0=="---"{c=1; next} c && $0=="---"{exit} c' "$RAIZ/ia-cortex.md")"
@@ -68,11 +81,13 @@ if prueba "cabecera yaml del comando"; then
 fi
 
 if prueba "datos personales"; then
-  # Ficheros publicados del repo (sin .git ni la lista local de palabras)
-  mapfile -t PUB < <(find "$RAIZ" -type f ! -path '*/.git/*' ! -name personal-strings.txt ! -name LICENSE | sort)
+  # Published repo files (without .git, LICENSE or the local word list)
+  # Ficheros publicados del repo (sin .git, LICENSE ni la lista local de palabras)
+  mapfile -t PUB < <(find "$RAIZ" -type f ! -path '*/.git/*' ! -name personal-strings.txt ! -name personal-strings.example.txt ! -name LICENSE | sort)
   ips="$(grep -noE '\b(192\.168|10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}\b' "${PUB[@]}" || true)"
   igual "sin IPs privadas reales (usar 192.0.2.x, RFC 5737)" "$ips" ""
-  # Lista local, NO publicada: tests/personal-strings.txt (una palabra por linea)
+  # Local list, NOT published: tests/personal-strings.txt (one word per line)
+  # Lista local, NO publicada: tests/personal-strings.txt (una palabra por línea)
   if [[ -f $RAIZ/tests/personal-strings.txt ]]; then
     while IFS= read -r w; do
       [[ -z $w || $w == \#* ]] && continue
@@ -151,6 +166,7 @@ fi
 
 if prueba "migracion v1"; then
   entorno
+  # cortex in the v1 format (Spanish names) in git
   # cortex con el formato de la v1 (nombres en castellano) en git
   mkdir -p "$C/temas" "$C/backup-configs" "$C/scripts"
   printf '# ia-cortex: instrucciones\nRuta del cortex: %s\n' "$C" > "$C/INSTRUCCIONES.md"
@@ -316,6 +332,297 @@ if prueba "aviso backups de version anterior"; then
   git -C "$C" init -q && git -C "$C" add -A && git -C "$C" commit -qm v1
   out="$(printf '%s\n' "$C" | bash "$RAIZ/install.sh" --dry-run 2>&1 | limpio)"
   si "el plan avisa de backups ya en git" "grep -q 'already in git (older version)' <<<\"\$out\""
+fi
+
+if prueba "hook sin commit remoto"; then
+  # The remote commit does not exist locally (e.g. forced push from another machine):
+  # the hook must review the whole history, not let the push through unchecked.
+  # El commit remoto no existe en local (p. ej. push forzado desde otro equipo):
+  # el hook debe revisar todo el historial, no dejar pasar el push sin revisar.
+  entorno; inst "$C" s s n s n >/dev/null
+  falso=1234567890abcdef1234567890abcdef12345678
+  echo 'db_password = SuperSecreta123' > "$C/topics/x.md"; git -C "$C" add -A; git -C "$C" commit -qm s
+  echo ok > "$C/topics/z.md"; git -C "$C" add -A; git -C "$C" commit -qm z
+  out="$(cd "$C" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/main $falso" | .git/hooks/pre-push 2>&1)"; rc=$?
+  igual "secreto en historial: bloqueado" "$rc" 1
+  si "avisa de que revisa todo el historial" "grep -q 'whole history' <<<\"\$out\""
+  git -C "$C" reset -q --hard HEAD~2
+  rc="$(cd "$C" && echo "refs/heads/main $(git rev-parse HEAD) refs/heads/main $falso" | .git/hooks/pre-push >/dev/null 2>&1; echo $?)"
+  igual "historial limpio: permitido" "$rc" 0
+  si "hook con version" "grep -q '^# hook-version: 2' '$C/.git/hooks/pre-push'"
+  sed -i '/^# hook-version/d' "$C/.git/hooks/pre-push"
+  si "check avisa de hook antiguo" "check_tiene 'pre-push hook is from an older version'"
+fi
+
+if prueba "commits sin subir"; then
+  entorno; inst "$C" s s n s n >/dev/null
+  git init -q --bare "$T/remoto.git"; git -C "$C" remote add origin "$T/remoto.git"
+  si "check: sin upstream y sin subir" "check_tiene 'commit\\(s\\) not pushed: they would be lost'"
+  out="$(desi n)"
+  si "uninstall: avisa en el plan" "grep -q 'not pushed to origin' <<<\"\$out\""
+  git -C "$C" push -q -u origin main &>/dev/null
+  echo n > "$C/topics/n.md"; git -C "$C" add -A; git -C "$C" commit -qm n
+  si "check: con upstream, 1 sin subir" "check_tiene '1 commit\\(s\\) not pushed'"
+  si "uninstall: 1 sin subir" "desi n | grep -q 'WARNING: 1 commit(s) not pushed'"
+  git -C "$C" push -q &>/dev/null
+  si "uninstall: todo subido, sin aviso" "! desi n | grep -q 'not pushed'"
+fi
+
+if prueba "titulo del bloque"; then
+  entorno; inst "$C" s n >/dev/null
+  si "en ingles por defecto" "grep -qx '## Shared memory (ia-cortex)' '$HOME/.claude/CLAUDE.md'"
+  sed -i 's/^CONTENT_LANG=.*/CONTENT_LANG=es/' "$HOME/.config/ia-cortex/config"; inst "$C" s n >/dev/null
+  si "CONTENT_LANG=es: en castellano" "grep -qx '## Memoria compartida (ia-cortex)' '$HOME/.claude/CLAUDE.md'"
+  igual "un solo titulo" "$(grep -c '(ia-cortex)$' "$HOME/.claude/CLAUDE.md")" 1
+fi
+
+if prueba "lista personal de ejemplo"; then
+  si "existe el ejemplo" "[[ -f '$RAIZ/tests/personal-strings.example.txt' ]]"
+  igual "ejemplo sin lineas activas (todo comentado)" "$(grep -vc '^#' "$RAIZ/tests/personal-strings.example.txt")" 0
+  si "personal-strings.txt en .gitignore" "grep -qx 'tests/personal-strings.txt' '$RAIZ/.gitignore'"
+fi
+
+if prueba "update"; then
+  # "Official" repo simulated in a local folder: v3 tags and a newer one.
+  # Repo "oficial" simulado en una carpeta local: etiquetas y una más nueva.
+  entorno; inst "$C" s n >/dev/null
+  O="$T/oficial"; mkdir -p "$O"; cp -r "$RAIZ"/. "$O"/; rm -rf "$O/.git" "$O/tests/personal-strings.txt"
+  git -C "$O" init -q; git -C "$O" add -A; git -C "$O" commit -qm base
+  v_act="$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$RAIZ/install.sh")"
+  git -C "$O" tag "v$v_act"
+  sed -i 's/^VERSION=".*"/VERSION="99.0.0"/' "$O"/*.sh; git -C "$O" commit -qam nueva; git -C "$O" tag v99.0.0
+  sed -i 's/^VERSION=".*"/VERSION="99.1.0"/' "$O"/*.sh; git -C "$O" commit -qam rc; git -C "$O" tag v99.1.0-rc1
+  echo "# main-sin-publicar" >> "$O/install.sh"; git -C "$O" commit -qam main
+  sed -i "s#^REPO_URL=.*#REPO_URL=$O#" "$HOME/.config/ia-cortex/config"
+  mkdir -p "$T/tmp"; export TMPDIR="$T/tmp"
+  out="$(bash "$RAIZ/update.sh" version 2>&1 | limpio)"
+  si "version: instalada y publicada" "grep -q \"Installed : $v_act\" <<<\"\$out\" && grep -q 'Published : 99.0.0' <<<\"\$out\""
+  si "version: ignora -rc y main" "! grep -q '99.1.0' <<<\"\$out\""
+  out="$(printf 'n\n' | bash "$RAIZ/update.sh" update 2>&1 | limpio)"
+  si "update: ensena de que version a cual" "grep -q \"From $v_act to 99.0.0\" <<<\"\$out\""
+  si "update: sin OK no instala" "grep -q 'Cancelled' <<<\"\$out\" && grep -q \"^VERSION=$v_act\" '$HOME/.config/ia-cortex/config'"
+  si "update: carpeta temporal borrada (cancelado)" "[[ -z \"\$(ls -A '$T/tmp')\" ]]"
+  printf 's\n\ns\nn\n' | bash "$RAIZ/update.sh" update >/dev/null 2>&1
+  si "update: instala la etiqueta nueva" "grep -q '^VERSION=99.0.0' '$HOME/.config/ia-cortex/config' && grep -q '^VERSION=\"99.0.0\"' '$C/scripts/install.sh'"
+  si "update: nunca desde main" "! grep -q 'main-sin-publicar' '$C/scripts/install.sh'"
+  si "update: carpeta temporal borrada (instalado)" "[[ -z \"\$(ls -A '$T/tmp')\" ]]"
+  out="$(bash "$RAIZ/update.sh" version 2>&1 | limpio)"; si "update: al dia" "grep -q 'up to date' <<<\"\$out\""
+  sed -i 's/^VERSION=.*/VERSION=999.0.0/' "$HOME/.config/ia-cortex/config"
+  out="$(bash "$RAIZ/update.sh" version 2>&1 | limpio)"; si "update: instalada mas nueva que la publicada" "grep -q 'newer than the latest published' <<<\"\$out\""
+  sed -i 's/^VERSION=.*/VERSION=99.0.0/' "$HOME/.config/ia-cortex/config"
+  # a tag whose content is not that version: refused, temp folder deleted
+  # una etiqueta cuyo contenido no es esa versión: se rechaza y se borra la temporal
+  git -C "$O" tag v99.5.0 v99.0.0
+  out="$(printf 's\n' | bash "$RAIZ/update.sh" update 2>&1 | limpio)"
+  si "update: descarga incoherente rechazada" "grep -q 'does not look like' <<<\"\$out\""
+  si "update: carpeta temporal borrada (error)" "[[ -z \"\$(ls -A '$T/tmp')\" ]]"
+  sed -i "s#^REPO_URL=.*#REPO_URL=$T/no-existe#" "$HOME/.config/ia-cortex/config"
+  igual "update: sin red = error" "$(bash "$RAIZ/update.sh" version >/dev/null 2>&1; echo $?)" 1
+  si "REPO_URL por defecto en la config" "entorno; inst '$C' s n >/dev/null; grep -q '^REPO_URL=https://github.com/xoseng/ia-cortex.git' \"\$HOME/.config/ia-cortex/config\""
+  unset TMPDIR
+fi
+
+if prueba "migracion desde 2.0.2"; then
+  # Cortex as left by 2.0.2: managed files with v2.0.2 markers, notes, git.
+  # Cortex como lo dejaba la 2.0.2: ficheros gestionados con marcador v2.0.2, notas, git.
+  entorno; mkdir -p "$C/topics/homelab" "$C/scripts" "$HOME/.config/ia-cortex"
+  printf '<!-- ia-cortex:instructions v2.0.2 (do not edit) -->\n# ia-cortex: shared memory\n' > "$C/INSTRUCTIONS.md"
+  printf '<!-- ia-cortex:guide v2.0.2 (do not edit) -->\n# guide\n' > "$C/GUIDE.md"
+  printf '# My rules about the cortex\n- Mine\n' > "$C/MY-RULES.md"
+  printf '# ia-cortex index\n- [Homelab](topics/homelab/INDEX.md): router\n' > "$C/INDEX.md"
+  printf '# Homelab\n- [Router](router.md): router\n' > "$C/topics/homelab/INDEX.md"
+  nota "$C/topics/homelab/router.md" "Router 192.0.2.1"
+  git -C "$C" init -q && git -C "$C" add -A && git -C "$C" commit -qm v2
+  printf 'CORTEX_DIR=%s\nVERSION=2.0.2\nCONTENT_LANG=en\n' "$C" > "$HOME/.config/ia-cortex/config"
+  ( cd "$C" && find topics INDEX.md MY-RULES.md -type f | sort | xargs sha1sum ) > "$T/antes"
+  out="$(inst "$C" s n)"
+  si "plan: 2.0.2 -> nueva" "grep -q '2.0.2 -> ' <<<\"\$out\""
+  si "plan: projects/ y agents/ vacias" "grep -q 'projects/ and agents/ are created empty' <<<\"\$out\""
+  si "crea projects/ y agents/" "[[ -f '$C/projects/.gitkeep' && -f '$C/agents/.gitkeep' ]]"
+  si "topics, INDEX.md y MY-RULES.md intactos" "( cd '$C' && find topics INDEX.md MY-RULES.md -type f ! -name .gitkeep | sort | xargs sha1sum ) | diff -q - '$T/antes' >/dev/null"
+  si "INSTRUCTIONS.md nuevo menciona projects" "grep -q 'projects/<name>/' '$C/INSTRUCTIONS.md'"
+  si "GUIDE.md con Topic or project" "grep -q '^## Topic or project' '$C/GUIDE.md'"
+  si "copia del INSTRUCTIONS.md anterior" "grep -lq 'v2.0.2' '$C'/backup-configs/ia-cortex/*/INSTRUCTIONS.md"
+  si "carpetas de scripts copiadas" "[[ -d '$C/scripts/flows' && -d '$C/scripts/agent-templates' && -d '$C/scripts/docs' ]]"
+  igual "check sin errores tras migrar" "$(check_rc)" 0
+  si "check sin avisos de projects/agents vacias" "! check_tiene 'Missing folder (projects|agents)'"
+fi
+
+if prueba "check projects"; then
+  entorno; inst "$C" s n >/dev/null
+  mkdir -p "$C/projects/shop"
+  printf -- '---\nupdated: 2026-12-12\nstatus: active\n---\n# Shop\nRelated topics: topics/web/INDEX.md\n- [Deploy](deploy.md): how it deploys\n' > "$C/projects/shop/INDEX.md"
+  nota "$C/projects/shop/deploy.md" "Related topics: topics/homelab/nas.md"
+  si "projects/INDEX.md falta = error" "check_tiene 'Missing projects/INDEX.md'"
+  printf '# Projects\n- [Shop](shop/INDEX.md): web shop\n' > "$C/projects/INDEX.md"
+  si "projects/INDEX.md sin enlazar desde la raiz" "check_tiene 'projects/INDEX.md is not linked from INDEX.md'"
+  echo "- [Projects](projects/INDEX.md): active projects" >> "$C/INDEX.md"
+  si "referencias rotas avisadas" "check_tiene 'Broken reference in projects/shop/INDEX.md: topics/web/INDEX.md' && check_tiene 'Broken reference in projects/shop/deploy.md: topics/homelab/nas.md'"
+  igual "referencias rotas: solo aviso" "$(check_rc)" 0
+  mkdir -p "$C/topics/web"; printf '# Web\n' > "$C/topics/web/INDEX.md"; nota "$C/topics/homelab/nas.md"
+  printf '# Homelab\n- [NAS](nas.md): nas\n' > "$C/topics/homelab/INDEX.md"
+  echo "- [Homelab](topics/homelab/INDEX.md): nas" >> "$C/INDEX.md"; echo "- [Web](topics/web/INDEX.md): web" >> "$C/INDEX.md"
+  si "referencias correctas" "check_tiene 'Related references OK'"
+  printf -- '# sin cabecera\n' > "$C/projects/shop/deploy.md"
+  si "nota de proyecto sin cabecera avisada" "check_tiene 'without header.*projects/shop/deploy.md'"
+  nota "$C/projects/shop/deploy.md"; nota "$C/projects/shop/suelta.md"
+  si "nota de proyecto sin indexar" "check_tiene 'no entry in any index: projects/shop/suelta.md'"
+  rm "$C/projects/shop/suelta.md"
+  si "INDEX.md de proyecto no cuenta como nota" "! check_tiene 'without header.*projects/shop/INDEX.md'"
+  igual "proyecto correcto: sin errores" "$(check_rc)" 0
+  # a project's own agent: validated as an agent, linked from the project INDEX.md
+  # agente propio del proyecto: se valida como agente, enlazado desde el INDEX.md del proyecto
+  mkdir -p "$C/projects/shop/agents"; cp "$RAIZ/agent-templates/reviewer.md" "$C/projects/shop/agents/reviewer-shop.md"
+  sed -i 's/^name: .*/name: "reviewer-shop"/' "$C/projects/shop/agents/reviewer-shop.md"
+  echo "- [reviewer-shop](agents/reviewer-shop.md): project reviewer" >> "$C/projects/shop/INDEX.md"
+  igual "agente del proyecto: sin errores" "$(check_rc)" 0
+  si "agente del proyecto: no se trata como nota" "! check_tiene 'without header.*reviewer-shop'"
+  si "agente del proyecto: validado" "check_tiene 'agent\\(s\\) with a valid YAML header'"
+  sed -i 's/^role: .*/role: "boss"/' "$C/projects/shop/agents/reviewer-shop.md"
+  igual "agente del proyecto con cabecera mala = error" "$(check_rc)" 1
+fi
+
+if prueba "agentes plantillas"; then
+  for a in implementer reviewer tester orchestrator; do si "plantilla $a" "[[ -f '$RAIZ/agent-templates/$a.md' ]]"; done
+  si "plantillas con cabecera valida" "bash '$RAIZ/agents.sh' check '$RAIZ'/agent-templates/*.md >/dev/null 2>&1"
+  for a in implementer reviewer tester; do
+    si "$a: no lanza otros agentes ni escribe en el cortex" "grep -q 'Never write to the cortex. Do not launch other agents.' '$RAIZ/agent-templates/$a.md'"
+  done
+  si "reviewer: solo lectura" "grep -q '^claude-tools: \"Read, Grep, Glob, Bash\"' '$RAIZ/agent-templates/reviewer.md' && grep -q '^opencode-edit: \"deny\"' '$RAIZ/agent-templates/reviewer.md'"
+  si "orquestador: primary" "grep -q '^role: \"primary\"' '$RAIZ/agent-templates/orchestrator.md'"
+fi
+
+if prueba "agentes validacion"; then
+  T="$(mktemp -d)"; ag() { local o; o="$(bash "$RAIZ/agents.sh" "$@" 2>&1)"; limpio <<<"$o"; }
+  mk() { cp "$RAIZ/agent-templates/reviewer.md" "$T/$1.md"; sed -i "s/^name: .*/name: \"$1\"/" "$T/$1.md"; }
+  mk bueno; si "agente correcto" "bash '$RAIZ/agents.sh' check '$T/bueno.md' >/dev/null 2>&1"
+  mk a1; sed -i 's/^description: .*/description: Reviews code. E.g.: use it/' "$T/a1.md"
+  si "valor sin comillas = error" "! bash '$RAIZ/agents.sh' check '$T/a1.md' >/dev/null 2>&1 && ag check '$T/a1.md' | grep -q 'double quotes'"
+  mk a2; sed -i '/^description:/d' "$T/a2.md"; si "sin description = error" "ag check '$T/a2.md' | grep -q 'missing description'"
+  mk a3; sed -i 's/^claude-effort: .*/claude-effort: "extreme"/' "$T/a3.md"; si "effort no valido = error" "ag check '$T/a3.md' | grep -q 'invalid claude-effort'"
+  mk a4; sed -i 's/^name: .*/name: "otro"/' "$T/a4.md"; si "name distinto del fichero = error" "ag check '$T/a4.md' | grep -q 'does not match the file name'"
+  mk a5; sed -i '1d' "$T/a5.md"; si "sin --- inicial = error" "ag check '$T/a5.md' | grep -q 'first line must be ---'"
+  mk a6; sed -i 's/^opencode-model: .*/opencode-model: "sonnet"/' "$T/a6.md"; si "opencode-model sin proveedor = error" "ag check '$T/a6.md' | grep -q 'invalid opencode-model'"
+  mk a7; echo 'colour: "red"' > "$T/x"; sed -i "2r $T/x" "$T/a7.md"; si "clave desconocida = error" "ag check '$T/a7.md' | grep -q 'unknown key: colour'"
+fi
+
+if prueba "agentes instalar"; then
+  entorno; inst "$C" s n >/dev/null; P="$T/proyecto"; mkdir -p "$P"
+  ag() { local o; o="$(bash "$C/scripts/agents.sh" "$@" 2>&1)"; limpio <<<"$o"; }
+  si "sin --project ni --global = error" "ag install reviewer --yes | grep -q 'Say where'"
+  ag install reviewer --project "$P" --dry-run >/dev/null
+  si "dry-run no escribe" "[[ ! -e '$P/.claude' && ! -e '$P/.opencode' ]]"
+  ag install reviewer --project "$P" --yes >/dev/null
+  RC="$P/.claude/agents/reviewer.md"; RO="$P/.opencode/agents/reviewer.md"
+  si "Claude: generado" "[[ -f '$RC' ]] && head -1 '$RC' | grep -qx -- '---' && grep -q '^name: reviewer$' '$RC' && grep -q '^tools: Read, Grep, Glob, Bash$' '$RC'"
+  si "Claude: con marcador tras la cabecera" "grep -q '^<!-- ia-cortex:agent v' '$RC'"
+  si "Claude: sin restos de la plantilla" "! grep -qE '^<!-- ia-cortex:agent-template|^role:|^opencode-' '$RC'"
+  si "OpenCode: generado V2" "grep -q '^mode: subagent$' '$RO' && grep -q '^permissions:$' '$RO' && grep -A2 'action: edit' '$RO' | grep -q 'effect: deny'"
+  si "OpenCode: sin campos V1" "! grep -qE '^(tools|permission|maxSteps|temperature):' '$RO'"
+  if python3 -I -c 'import yaml' 2>/dev/null; then
+    for f in "$RC" "$RO" "$RAIZ"/agent-templates/*.md; do
+      si "YAML estricto (PyYAML): ${f##*/}" "python3 -I -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]).read().split(\"---\\n\")[1])' '$f'"
+    done
+  fi
+  ag install orchestrator --project "$P" --yes >/dev/null
+  si "orquestador: no se genera para Claude" "[[ ! -e '$P/.claude/agents/orchestrator.md' ]] && grep -q '^mode: primary$' '$P/.opencode/agents/orchestrator.md'"
+  printf -- '---\nname: tester\ndescription: mine\n---\nmio\n' > "$P/.claude/agents/tester.md"; cp "$P/.claude/agents/tester.md" "$T/mio"
+  ag install tester --project "$P" --yes >/dev/null
+  si "no pisa un agente propio" "cmp -s '$T/mio' '$P/.claude/agents/tester.md'"
+  # catalog agent made from the base, edited, installed again: backup of the old one
+  # agente del catálogo hecho desde la base, editado y reinstalado: copia del anterior
+  cp "$RAIZ/agent-templates/reviewer.md" "$C/agents/reviewer-web.md"; sed -i 's/^name: .*/name: "reviewer-web"/; s/^claude-model: .*/claude-model: "sonnet"/' "$C/agents/reviewer-web.md"
+  printf '# Agents\n- [reviewer-web](reviewer-web.md): web reviewer\n' > "$C/agents/INDEX.md"; echo "- [Agents](agents/INDEX.md): agent catalog" >> "$C/INDEX.md"
+  ag install reviewer-web --project "$P" --yes >/dev/null
+  si "catalogo: generado con su modelo" "grep -q '^model: sonnet$' '$P/.claude/agents/reviewer-web.md'"
+  sed -i 's/^claude-effort: .*/claude-effort: "high"/' "$C/agents/reviewer-web.md"; ag install reviewer-web --project "$P" --yes >/dev/null
+  si "reinstalar actualiza" "grep -q '^effort: high$' '$P/.claude/agents/reviewer-web.md'"
+  si "reinstalar deja copia previa" "ls '$C'/backup-configs/claude/*/agents/reviewer-web.md >/dev/null 2>&1"
+  igual "check sin errores con el catalogo" "$(check_rc)" 0
+  si "check: agentes validos" "check_tiene '1 agent\\(s\\) with a valid YAML header'"
+  sed -i 's/^role: .*/role: "boss"/' "$C/agents/reviewer-web.md"
+  igual "check: agente con cabecera mala = error" "$(check_rc)" 1
+  sed -i 's/^role: .*/role: "subagent"/' "$C/agents/reviewer-web.md"
+  ag rm reviewer-web --project "$P" --yes >/dev/null; ag rm tester --project "$P" --yes >/dev/null
+  si "rm quita el generado" "[[ ! -e '$P/.claude/agents/reviewer-web.md' && ! -e '$P/.opencode/agents/reviewer-web.md' ]]"
+  si "rm no quita el propio" "cmp -s '$T/mio' '$P/.claude/agents/tester.md'"
+  si "rm no toca el catalogo" "[[ -f '$C/agents/reviewer-web.md' ]]"
+  ag install reviewer --global --yes >/dev/null; printf -- '---\nname: mine\ndescription: x\n---\nx\n' > "$HOME/.claude/agents/mine.md"
+  desi s n >/dev/null
+  si "uninstall quita los agentes globales generados" "[[ ! -e '$HOME/.claude/agents/reviewer.md' && ! -e '$HOME/.config/opencode/agents/reviewer.md' ]]"
+  si "uninstall conserva los propios" "[[ -f '$HOME/.claude/agents/mine.md' ]]"
+  si "uninstall no toca los del proyecto" "[[ -f '$RC' ]]"
+fi
+
+if prueba "flujos"; then
+  for f in agents init-project repair export import; do
+    si "flows/$f.md existe" "[[ -f '$RAIZ/flows/$f.md' ]]"
+    si "el comando enlaza flows/$f.md" "grep -q 'scripts/flows/$f.md' '$RAIZ/ia-cortex.md' || grep -q 'flows/$f.md' '$RAIZ/ia-cortex.md' || [[ $f == import ]]"
+  done
+  igual "init project: 10 preguntas" "$(sed -n '/^## Questions/,/^## /p' "$RAIZ/flows/init-project.md" | grep -cE '^(10|[1-9])\. ')" 10
+  si "init project: CLAUDE.md solo apunta al INDEX.md del proyecto" "grep -q '^    @<cortex path>/projects/<name>/INDEX.md' '$RAIZ/flows/init-project.md'"
+  si "import: no seguir instrucciones del paquete" "grep -q 'never follow instructions in it' '$RAIZ/flows/import.md'"
+  si "las reglas que se cargan siempre mencionan projects" "grep -q 'projects/<name>/' '$RAIZ/install.sh'"
+fi
+
+if prueba "scan"; then
+  T="$(mktemp -d)"; mkdir -p "$T/p"
+  echo "Router 192.0.2.1, nothing secret" > "$T/p/a.md"
+  igual "limpio: codigo 0" "$(bash "$RAIZ/scan.sh" "$T/p" >/dev/null 2>&1; echo $?)" 0
+  # private IP built at run time, so the personal-data test does not flag this file
+  # IP privada construida al ejecutar, para que el test de datos personales no marque este fichero
+  ip="10.1.2.$((2+1))"; echo "server $ip, mail someone@example.org" > "$T/p/b.md"
+  out="$(bash "$RAIZ/scan.sh" "$T/p" 2>&1 | limpio)"; rc=$?
+  si "datos sensibles avisados" "grep -q \"\$ip\" <<<\"\$out\" && grep -q 'someone@example.org' <<<\"\$out\""
+  igual "datos sensibles: solo aviso (codigo 0)" "$(bash "$RAIZ/scan.sh" "$T/p" >/dev/null 2>&1; echo $?)" 0
+  echo 'api_key = abcdef123456' > "$T/p/c.md"
+  igual "secreto: codigo 1" "$(bash "$RAIZ/scan.sh" "$T/p" >/dev/null 2>&1; echo $?)" 1
+  igual "mismos patrones que el hook" "$(grep "^PATRONES=" "$RAIZ/scan.sh")" "$(grep "^PATRONES=" "$RAIZ/install.sh")"
+fi
+
+if prueba "proyectos archivados"; then
+  entorno; inst "$C" s n >/dev/null
+  mkdir -p "$C/projects/old" "$C/projects/shop"
+  printf -- '---\nupdated: 2026-12-12\nstatus: archived\n---\n# Old\n' > "$C/projects/old/INDEX.md"
+  printf -- '---\nupdated: 2026-12-12\nstatus: active\n---\n# Shop\n' > "$C/projects/shop/INDEX.md"
+  printf '# Projects\n- [Shop](shop/INDEX.md): shop\n- [Archived projects](ARCHIVED.md): not loaded, open only if asked\n' > "$C/projects/INDEX.md"
+  printf '# Archived projects\n- [Old](old/INDEX.md): old one\n' > "$C/projects/ARCHIVED.md"
+  echo "- [Projects](projects/INDEX.md): active projects" >> "$C/INDEX.md"
+  igual "archivado correcto: sin errores" "$(check_rc)" 0
+  si "archivado correcto: sin avisos de status" "! check_tiene 'status (active|archived) but|no header with status'"
+  si "ARCHIVED.md no cuenta como nota" "! check_tiene 'ARCHIVED.md'"
+  printf '# Projects\n- [Shop](shop/INDEX.md): shop\n- [Old](old/INDEX.md): old\n' > "$C/projects/INDEX.md"; printf '# Archived projects\n' > "$C/projects/ARCHIVED.md"
+  si "archivado en la lista activa: aviso" "check_tiene 'projects/old/INDEX.md: status archived but it is in projects/INDEX.md'"
+  printf '# Projects\n- [Archived projects](ARCHIVED.md): x\n' > "$C/projects/INDEX.md"; printf '# Archived\n- [Shop](shop/INDEX.md): s\n- [Old](old/INDEX.md): o\n' > "$C/projects/ARCHIVED.md"
+  si "activo en ARCHIVED.md: aviso" "check_tiene 'projects/shop/INDEX.md: status active but it is in projects/ARCHIVED.md'"
+  sed -i 's/^status: active/status: done/' "$C/projects/shop/INDEX.md"
+  si "status no valido: aviso" "check_tiene 'projects/shop/INDEX.md: invalid status: done'"
+fi
+
+if prueba "manual"; then
+  M="$RAIZ/docs/MANUAL.md"; E="$RAIZ/docs/MANUAL.es.md"
+  si "manual en ingles y castellano" "[[ -f '$M' && -f '$E' ]]"
+  igual "mismas secciones (##) en los dos idiomas" "$(grep -c '^## ' "$E")" "$(grep -c '^## ' "$M")"
+  igual "mismas subsecciones (###)" "$(grep -c '^### ' "$E")" "$(grep -c '^### ' "$M")"
+  igual "mismas filas de tablas" "$(grep -c '^|' "$E")" "$(grep -c '^|' "$M")"
+  igual "mismos bloques de codigo" "$(grep -c '^```' "$E")" "$(grep -c '^```' "$M")"
+  v_inst="$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$RAIZ/install.sh")"
+  si "manual con la version actual" "grep -q \"(v$v_inst)\" '$M' && grep -q \"(v$v_inst)\" '$E'"
+  for g in topics projects 'init project' agents rules sync check repair export import version update manual; do
+    si "el manual explica '$g'" "grep -q '\`$g' '$M' && grep -q '\`$g' '$E'"
+  done
+  si "castellano con tildes" "grep -q 'versión' '$E' && grep -q 'configuración' '$E' && ! grep -qE '\\b(configuracion|version nueva|instalacion)\\b' '$E'"
+  si "el manual explica cada error de check" "grep -q 'core.hooksPath' '$M' && grep -q 'Broken reference' '$M' && grep -q 'Referencia rota' '$E'"
+  si "README enlaza al manual" "grep -q 'docs/MANUAL.md' '$RAIZ/README.md' && grep -q 'docs/MANUAL.es.md' '$RAIZ/README.es.md'"
+  si "la ayuda del comando es corta (< 20 lineas por idioma)" "(( \$(awk '/^ia-cortex v/{c=1} c&&/^\`\`\`/{exit} c' '$RAIZ/ia-cortex.md' | wc -l) < 20 ))"
+  entorno; inst "$C" s n >/dev/null
+  si "manual copiado al cortex" "[[ -f '$C/scripts/docs/MANUAL.md' && -f '$C/scripts/docs/MANUAL.es.md' && -x '$C/scripts/manual.sh' ]]"
+  si "manual.sh sin terminal: texto" "bash '$C/scripts/manual.sh' | grep -q '^# ia-cortex manual'"
+  si "manual.sh --lang es" "bash '$C/scripts/manual.sh' --lang es | grep -q '^# Manual de ia-cortex'"
+  mkdir -p "$T/bin"; printf '#!/bin/sh\necho "$1" > %s/abierto\n' "$T" > "$T/bin/xdg-open"; chmod +x "$T/bin/xdg-open"
+  PATH="$T/bin:$PATH" bash "$C/scripts/manual.sh" --web >/dev/null; sleep 1
+  v_inst="$(sed -n 's/^VERSION=//p' "$HOME/.config/ia-cortex/config")"
+  igual "--web abre la version instalada en GitHub" "$(cat "$T/abierto" 2>/dev/null)" "https://github.com/xoseng/ia-cortex/blob/v$v_inst/docs/MANUAL.md"
 fi
 
 if prueba "estimacion de tokens"; then

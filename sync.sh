@@ -5,18 +5,26 @@
 # See the LICENSE file or <https://www.gnu.org/licenses/>.
 # =============================================================================
 #  sync.sh
+#  Syncs the cortex with its remote repo (GitHub): pulls what other machines
+#  changed and pushes yours.
 #  Sincroniza el cortex con su repo remoto (GitHub): baja lo de otros equipos
 #  y sube lo tuyo.
 #
-#  - Si hay cambios sin commit, los ensena y pide OK antes del commit.
-#  - Baja con "git pull --rebase" y sube con "git push" (el hook revisa secretos).
-#  - Si hay conflictos SE PARA: no resuelve nada por su cuenta.
-#  - Uso: ./sync.sh [ruta-del-cortex]
-#  - Consejo: hazlo al empezar y al terminar de trabajar en cada equipo.
+#  - If there are uncommitted changes, it shows them and asks for OK before the commit.
+#    Si hay cambios sin commit, los enseña y pide OK antes del commit.
+#  - Pulls with "git pull --rebase" and pushes with "git push" (the hook checks secrets).
+#    Baja con "git pull --rebase" y sube con "git push" (el hook revisa secretos).
+#  - If there are conflicts it STOPS: it never resolves anything on its own.
+#    Si hay conflictos SE PARA: no resuelve nada por su cuenta.
+#  - Usage / uso: ./sync.sh [cortex-path / ruta-del-cortex]
+#  - Tip: run it when you start and when you finish working on each machine.
+#    Consejo: hazlo al empezar y al terminar de trabajar en cada equipo.
 # =============================================================================
 set -uo pipefail
 
-# --- idioma de los mensajes: --lang es|en, o el idioma del sistema ($LANG) -------
+# --- message language / idioma de los mensajes ------------------------------------
+# --lang es|en, or the system language ($LANG)
+# --lang es|en, o el idioma del sistema ($LANG)
 IDIOMA=en
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in es*) IDIOMA=es ;; esac
 case "${1:-}" in
@@ -26,7 +34,7 @@ esac
 [[ $IDIOMA == es ]] || IDIOMA=en
 t() { if [[ $IDIOMA == es ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 
-VERSION="2.0.2"
+VERSION="3.0.0"
 CONF_FILE="$HOME/.config/ia-cortex/config"
 FECHA="$(date +%Y-%m-%d_%H%M%S)"
 
@@ -36,7 +44,7 @@ c_warn() { printf '\e[33m%s\e[0m\n' "$*"; }
 c_err()  { printf '\e[31m%s\e[0m\n' "$*" >&2; }
 preguntar_sn() { local r; read -r -p "$1 $(t '[s/N]' '[y/N]') " r || true; [[ ${r:-N} =~ ^[sSyY]$ ]]; }
 
-# --- ruta y comprobaciones previas -------------------------------------------------
+# --- path and prior checks / ruta y comprobaciones previas ------------------------
 CORTEX="${1:-}"
 if [[ -z $CORTEX && -f $CONF_FILE ]]; then
   CORTEX="$( { sed -n 's/^CORTEX_DIR=//p' "$CONF_FILE" || true; } | tail -1)"
@@ -48,6 +56,7 @@ command -v git >/dev/null || { c_err "$(t "git no esta instalado." "git is not i
 [[ -d $CORTEX/.git ]] || { c_err "$(t "El cortex no usa git: no hay nada que sincronizar." "The cortex does not use git: nothing to sync.")"; exit 1; }
 g() { git -C "$CORTEX" "$@"; }
 g remote get-url origin >/dev/null 2>&1 || { c_err "$(t "El cortex no tiene remoto (origin). Crealo con el instalador." "The cortex has no remote (origin). Create it with the installer.")"; exit 1; }
+# conflicts left over from a previous sync
 # conflictos pendientes de un sync anterior
 if [[ -d $CORTEX/.git/rebase-merge || -d $CORTEX/.git/rebase-apply ]]; then
   c_err "$(t "Hay una sincronizacion a medias con conflictos sin resolver:" "A sync was left half-done with unresolved conflicts:")"
@@ -71,7 +80,7 @@ fi
 
 c_info "$(t "Sincronizando $CORTEX ($RAMA) con $(g remote get-url origin)" "Syncing $CORTEX ($RAMA) with $(g remote get-url origin)")"
 
-# --- 1. cambios sin commit ------------------------------------------------------------
+# --- 1. uncommitted changes / cambios sin commit ----------------------------------
 if [[ -n "$(g status --porcelain)" ]]; then
   echo
   c_info "$(t "Hay cambios sin commit:" "There are uncommitted changes:")"
@@ -84,7 +93,7 @@ if [[ -n "$(g status --porcelain)" ]]; then
   fi
 fi
 
-# --- 2. bajar -----------------------------------------------------------------------------
+# --- 2. pull / bajar --------------------------------------------------------------
 if ! g fetch -q origin; then
   c_err "$(t "No se puede conectar con el remoto (¿sin red o sin permisos?). No se ha cambiado nada." "Cannot reach the remote (no network or no permission?). Nothing was changed.")"
   exit 1
@@ -112,7 +121,7 @@ else
   c_info "$(t "El remoto aun no tiene la rama $RAMA: solo se subira" "The remote does not have branch $RAMA yet: push only")"
 fi
 
-# --- 3. subir --------------------------------------------------------------------------------
+# --- 3. push / subir --------------------------------------------------------------
 if g rev-parse -q --verify "refs/remotes/origin/$RAMA" >/dev/null; then
   SUBIR=$(g rev-list --count "origin/$RAMA..HEAD")
 else
